@@ -1679,7 +1679,8 @@ print(load(n))
         build.stderr
     );
     let run: Run = Command::new(&exe).output().expect("run executable").into();
-    assert_eq!(run.stdout, "start\n");
+    // The Windows C runtime writes stdout in text mode, as "\r\n".
+    assert_eq!(run.stdout.replace("\r\n", "\n"), "start\n");
     assert!(!run.success);
     assert!(
         run.stderr
