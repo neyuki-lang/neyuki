@@ -184,6 +184,7 @@ fn native_libs(triple: &str) -> Vec<String> {
             "-luserenv",
             "-lws2_32",
             "-ldbghelp",
+            "-lsynchronization",
             "-lmingwex",
             "-lmsvcrt",
         ]
@@ -195,6 +196,7 @@ fn native_libs(triple: &str) -> Vec<String> {
             "-luserenv",
             "-lws2_32",
             "-ldbghelp",
+            "-lsynchronization",
         ]
     } else {
         &[
