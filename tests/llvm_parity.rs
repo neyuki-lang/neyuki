@@ -1661,7 +1661,7 @@ print(load(n))
     for (file, text) in files {
         std::fs::write(dir.join(file), text).expect("write file");
     }
-    let exe = dir.join("app");
+    let exe = dir.join(if cfg!(windows) { "app.exe" } else { "app" });
     let build: Run = cmd
         .args(["build", "--native"])
         .arg(&dir)
