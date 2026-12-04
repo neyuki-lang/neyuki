@@ -78,6 +78,8 @@ jobs:
   # stack grows per instruction. The disassembly check finds such a path
   # directly; the long loops catch it on macOS. build.rs leaves the threaded
   # interpreter off on Windows, so that leg runs the release loop interpreter.
+  # The feature is on by default, so these steps build without `--features`
+  # to check that a plain release build (what `cargo install` makes) gets it.
   release-threaded:
     name: Release threaded interpreter
     runs-on: ${{ matrix.os }}
@@ -97,14 +99,14 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
       - name: Clippy (threaded)
-        run: cargo clippy --release --features threaded -- -D warnings
+        run: cargo clippy --release -- -D warnings
       - name: Build
-        run: cargo build --release --features threaded
+        run: cargo build --release
       - name: Check handler tail calls
         if: runner.os == 'Linux'
         run: python3 .github/scripts/check_tail_calls.py target/release/neyuki src/vm/threaded.rs
       - name: Run tests
-        run: cargo test --release --features threaded
+        run: cargo test --release
       - name: Long loops
         shell: bash
         run: |
