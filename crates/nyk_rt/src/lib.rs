@@ -1153,15 +1153,15 @@ fn index(base: NykVal, key: NykVal) -> NykVal {
 fn new_index(base: NykVal, key: NykVal, val: NykVal) {
     let mut table = base;
     for _ in 0..=MAX_META_CHAIN {
+        // A frozen table is an error before `__newindex` is consulted.
         // SAFETY: table values point to tables of this runtime.
-        let t = match unsafe { table_mut(table, true) } {
-            Ok(t) => t,
+        let absent = match unsafe { table_mut(table, true) } {
+            Ok(t) => t.meta.is_some() && t.get(key).tag == TAG_NIL,
             Err(msg) => fail(&msg),
         };
-        if t.meta.is_some()
-            && t.get(key).tag == TAG_NIL
-            && let Some(handler) = metamethod(table, c"__newindex")
-        {
+        // That borrow has ended: `metamethod` reads the table and its
+        // metatable, which may be the table itself.
+        if absent && let Some(handler) = metamethod(table, c"__newindex") {
             if handler.tag == TAG_TABLE {
                 table = handler;
                 continue;
@@ -1171,8 +1171,11 @@ fn new_index(base: NykVal, key: NykVal, val: NykVal) {
                 return;
             }
         }
-        if let Err(msg) = t.set(key, val) {
-            fail(msg);
+        // SAFETY: as above; no other reference to the table is live here.
+        let set =
+            unsafe { table_mut(table, true) }.and_then(|t| t.set(key, val).map_err(String::from));
+        if let Err(msg) = set {
+            fail(&msg);
         }
         return;
     }
