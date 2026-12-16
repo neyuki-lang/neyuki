@@ -85,14 +85,16 @@ pub(crate) fn time(args: &[NykVal]) -> Res {
     );
     let months = year
         .checked_mul(12)
-        .and_then(|m| m.checked_add(month - 1))
+        .zip(month.checked_sub(1))
+        .and_then(|(m, month)| m.checked_add(month))
         .ok_or("date is out of range")?;
     let first = i16::try_from(months.div_euclid(12))
         .ok()
         .and_then(|y| civil::Date::new(y, months.rem_euclid(12) as i8 + 1, 1).ok())
         .ok_or("date is out of range")?;
-    let offset = (day - 1)
-        .checked_mul(86400)
+    let offset = day
+        .checked_sub(1)
+        .and_then(|d| d.checked_mul(86400))
         .zip(hour.checked_mul(3600))
         .zip(min.checked_mul(60))
         .and_then(|((d, h), m)| d.checked_add(h)?.checked_add(m)?.checked_add(sec));
@@ -561,6 +563,18 @@ mod tests {
             Some(&b"1970-01-02 00:00:00"[..])
         );
         assert!(date(&[NykVal::string(b"oops %")]).is_err());
+    }
+
+    #[test]
+    fn time_rejects_extreme_fields_instead_of_overflowing() {
+        for (month, day) in [(i64::MIN, 1), (1, i64::MIN)] {
+            let mut fields = Table::default();
+            crate::args::set_field(&mut fields, c"year", NykVal::int(2000));
+            crate::args::set_field(&mut fields, c"month", NykVal::int(month));
+            crate::args::set_field(&mut fields, c"day", NykVal::int(day));
+            let fields = crate::args::table_of(fields);
+            assert_eq!(time(&[fields]).unwrap_err(), "date is out of range");
+        }
     }
 
     #[test]
