@@ -39,8 +39,8 @@ This document outlines the architectural milestones and engineering trajectory f
 
 ## Milestone 4: Self-Hosted Compiler and Bootstrap (v0.4.0)
 - [ ] Compiler written in Neyuki (`bootstrap/compiler.nyk`):
-  - [ ] Lexer and parser written in pure Neyuki leveraging deep recursion support.
-  - [ ] AST representation using Neyuki `enum` / sum types.
+  - [x] Lexer and parser written in pure Neyuki leveraging deep recursion support.
+  - [x] AST representation using Neyuki `enum` / sum types.
   - [ ] IR construction and constant folder.
   - [ ] Bytecode emitter.
 - [ ] Two-stage bootstrap verification:
