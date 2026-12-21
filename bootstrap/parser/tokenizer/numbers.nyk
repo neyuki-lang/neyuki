@@ -45,7 +45,7 @@ function NumberEngine.scan_number(scanner: _Scanner.Scanner): NumberResult
         while not scanner:is_at_end() and (is_hex_digit(scanner:peek()) or scanner:peek() == "_") do
             scanner:advance()
         end
-        if scanner:peek() == "." then
+        if scanner:peek() == "." and scanner:peek_next() != "." then
             is_float = true
             scanner:advance()
             while not scanner:is_at_end() and (is_hex_digit(scanner:peek()) or scanner:peek() == "_") do

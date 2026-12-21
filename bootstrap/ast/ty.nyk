@@ -113,8 +113,18 @@ function TypeParser:eat(kind: string): boolean
     return false
 end
 
+-- How deeply a type may nest; anything deeper reads as `any`.
+local MAX_TYPE_DEPTH = 64
+
 function TypeParser:parse_type()
-    return self:parse_union()
+    if self.depth >= MAX_TYPE_DEPTH then
+        self.pos = #self.tokens + 1
+        return TypeExpr.Any
+    end
+    self.depth += 1
+    local ty = self:parse_union()
+    self.depth -= 1
+    return ty
 end
 
 function TypeParser:parse_union()
@@ -156,8 +166,12 @@ end
 
 function TypeParser:parse_postfix()
     local ty = self:parse_primary()
+    local opt_depth = 0
     while self:eat(QUESTION) do
-        ty = TypeExpr.Optional(ty)
+        if self.depth + opt_depth < MAX_TYPE_DEPTH then
+            ty = TypeExpr.Optional(ty)
+            opt_depth += 1
+        end
     end
     return ty
 end
@@ -263,7 +277,7 @@ function TyM.parse(s: string)
     if trimmed == "" then
         return TypeExpr.Any
     end
-    local parser = setmetatable({ tokens = tokenize(trimmed), pos = 1 }, TypeParser)
+    local parser = setmetatable({ tokens = tokenize(trimmed), pos = 1, depth = 0 }, TypeParser)
     return parser:parse_type()
 end
 

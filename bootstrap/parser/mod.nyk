@@ -190,7 +190,7 @@ function ParserMethods:synchronize_from(stmt_start: int, stop_words: {string})
             return
         end
         for _, word in ipairs(stop_words) do
-            if self:check_word(word) then return end
+            if self:check_word(word) or self:check_symbol(word) then return end
         end
         if self.pos > stmt_start
             and (ActionHelper.is_statement_sync_token(self:peek())
@@ -201,6 +201,17 @@ function ParserMethods:synchronize_from(stmt_start: int, stop_words: {string})
     end
 end
 
+function ParserMethods:expect_symbol_or_recover(value: string)
+    if not self.recovering then
+        self:expect_symbol(value)
+        return
+    end
+    if self:match_symbol(value) then
+        return
+    end
+    self:record_error_msg(`[line {self:peek().line}] expected symbol {debug_str(value)}`)
+end
+
 function ParserMethods:expect_keyword_or_recover(value: string)
     if not self.recovering then
         self:expect_keyword(value)
@@ -209,7 +220,44 @@ function ParserMethods:expect_keyword_or_recover(value: string)
     if self:match_keyword(value) then
         return
     end
-    self:record_error_msg(`[line {self:peek().line}] expected keyword {debug_str(value)}`)
+    local tok = self:peek()
+    self:record_error_msg(`[line {tok.line}] expected keyword {debug_str(value)}, got {debug_str(tok.value)}`)
+end
+
+-- Blocks ------------------------------------------------------------------------
+--
+-- A block body is written `{ ... }` or `opener ... end`, where `opener` is
+-- the `then`/`do` keyword the statement uses (nil for function bodies).
+-- Rust reads one with `parse_body`; here the caller parses the statements
+-- between `open_block` and `close_block` itself, to save a call frame per
+-- nested block (see `parser/stmt`).
+
+-- Consumes what opens a block and returns the word that closes it.
+function ParserMethods:open_block(opener: string?): string
+    if self:match_symbol("{") then
+        return "}"
+    end
+    if opener != nil then
+        self:expect_keyword_or_recover(opener)
+    end
+    return "end"
+end
+
+function ParserMethods:close_block(close: string)
+    if close == "}" then
+        self:expect_symbol_or_recover("}")
+    else
+        self:expect_keyword_or_recover(close)
+    end
+end
+
+-- Whether the parser is at `word`, the end of a block: a keyword such as
+-- `end`, or the `}` of a brace block.
+function ParserMethods:at_block_end(word: string): boolean
+    if word == "}" then
+        return self:check_symbol("}")
+    end
+    return self:check_keyword(word)
 end
 
 -- Pools and positions -------------------------------------------------------
@@ -249,7 +297,7 @@ end
 
 -- Programs ----------------------------------------------------------------------
 
-local function at_block_end(self): boolean
+local function at_stray_end(self): boolean
     return self:check_keyword("end")
         or self:check_keyword("else")
         or self:check_keyword("elseif")
@@ -259,8 +307,9 @@ end
 local function program_loop(self): {any}
     local program = {}
     while not self:is_eof() do
-        if at_block_end(self) then
-            break
+        if at_stray_end(self) then
+            local tok = self:peek()
+            self:fail(`[line {tok.line}] unexpected '{tok.value}' outside block`)
         end
         if self:check_symbol(";") then
             self.pos += 1
@@ -309,7 +358,7 @@ function ParserMethods:parse_program_with_recovery(): ({any}, any, any, {any})
             self.pos += 1
             continue
         end
-        if at_block_end(self) then
+        if at_stray_end(self) or self:check_symbol("}") then
             local tok = self:peek()
             self:record_error_msg(`[line {tok.line}] unexpected '{tok.value}' outside block`)
             self.pos += 1
@@ -401,7 +450,8 @@ end
 
 function ParserMethods:expect_symbol(value: string)
     if not self:match_symbol(value) then
-        self:fail(`[line {self:peek().line}] expected symbol {debug_str(value)}`)
+        local tok = self:peek()
+        self:fail(`[line {tok.line}] expected symbol {debug_str(value)}, got {debug_str(tok.value)}`)
     end
 end
 
@@ -420,7 +470,8 @@ end
 
 function ParserMethods:expect_keyword(value: string)
     if not self:match_keyword(value) then
-        self:fail(`[line {self:peek().line}] expected keyword {debug_str(value)}`)
+        local tok = self:peek()
+        self:fail(`[line {tok.line}] expected keyword {debug_str(value)}, got {debug_str(tok.value)}`)
     end
 end
 

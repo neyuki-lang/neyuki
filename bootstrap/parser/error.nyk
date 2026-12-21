@@ -161,13 +161,13 @@ function ErrorM.from_parser_message(raw: string, tok: _Lexer.Token): ParseError
     elseif contains(message, "expected symbol \")\"") then
         hint = "close the parenthesized expression or argument list with ')'"
     elseif contains(message, "expected symbol \"}\"") then
-        hint = "close the table literal with '}'"
+        hint = "close the table or block with '}'"
     elseif contains(message, "expected symbol \"]\"") then
         hint = "close the bracketed index or attribute with ']'"
     elseif contains(message, "expected keyword \"then\"") then
-        hint = "add 'then' after the condition"
+        hint = "add 'then' (or a '{' block) after the condition"
     elseif contains(message, "expected keyword \"do\"") then
-        hint = "add 'do' before the loop body"
+        hint = "add 'do' (or a '{' block) before the loop body"
     end
 
     local err = ErrorM.with_code(line, col, code, message)

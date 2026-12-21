@@ -97,11 +97,46 @@ function EngineMethods:get_history(): LineHistory
     return self.history
 end
 
-local BLOCK_OPENERS = { ["function"] = true, ["do"] = true, ["then"] = true, ["repeat"] = true }
-local BLOCK_CLOSERS = { ["end"] = true, ["until"] = true }
+local STATEMENT_KEYWORDS = {
+    ["local"] = true, ["const"] = true, ["global"] = true, ["return"] = true,
+    ["if"] = true, ["while"] = true, ["for"] = true, ["repeat"] = true,
+    ["do"] = true, ["then"] = true, ["break"] = true, ["continue"] = true,
+}
+
+-- Tokens before a `{` that settle whether it opens a block or a table.
+local BEFORE_BLOCK = {
+    [")"] = true, ["]"] = true, ["}"] = true, ["\""] = true, ["'"] = true,
+    ["`"] = true, ["?"] = true, [">"] = true,
+}
+local BEFORE_TABLE = {
+    ["return"] = true, ["and"] = true, ["or"] = true, ["not"] = true, ["in"] = true,
+    ["until"] = true, ["then"] = true, ["local"] = true, ["const"] = true, ["global"] = true,
+}
 
 local function is_word_char(ch: string?): boolean
     return ch != nil and #ch == 1 and ch:match("^[%w_]$") != nil
+end
+
+local function is_space(ch: string?): boolean
+    return ch != nil and ch:trim() == ""
+end
+
+-- The previous token after the symbol `ch`: `ch` itself, or `->` / `??`
+-- when it completes one.
+local function joined_symbol(prev: string, ch: string): string
+    if prev == "-" and ch == ">" then return "->" end
+    if prev == "?" and ch == "?" then return "??" end
+    return ch
+end
+
+-- Whether a `{` right after the token `prev` (a word, or a symbol as
+-- `joined_symbol` builds it) opens a block rather than a table. A table
+-- never follows the end of an expression or type, while a block body does:
+-- `if x {`, `function f(): T? {`, `} else {`, `do {`.
+local function opens_block(prev: string): boolean
+    if BEFORE_BLOCK[prev] then return true end
+    if BEFORE_TABLE[prev] then return false end
+    return is_word_char(prev:sub(1, 1))
 end
 
 -- Whether the buffer holds complete constructs or needs more lines.
@@ -114,6 +149,18 @@ function EngineMethods:analyze_buffer()
     local block_depth, paren_depth, bracket_depth, brace_depth = 0, 0, 0, 0
     local quote = nil -- the open quote character, if inside a string
     local word = {}
+    -- The last word or symbol seen, to tell a `{` that opens a block
+    -- (`if x {`, `function f() {`) from one that opens a table.
+    local prev = ""
+    -- Brace depths of `function`s still waiting for a body: a block `{`
+    -- there replaces the `end` the keyword was counted for.
+    local fn_bodies = {}
+    -- Brace depth of an `elseif` waiting for its `then` or `{`: a `then`
+    -- there continues the open `if` instead of starting a new block.
+    local elseif_depth = nil
+    local prev_char = nil
+    local prev_non_ws = nil
+    local word_after_member = false
 
     local chars = {}
     for _, code in utf8.codes(src) do
@@ -129,18 +176,26 @@ function EngineMethods:analyze_buffer()
                 i += 1
             elseif ch == quote then
                 quote = nil
+                prev = ch
             end
+            prev_char = ch
+            if not is_space(ch) then prev_non_ws = ch end
             continue
         end
 
-        -- Line comment `--`
-        if ch == "-" and chars[i] == "-" then
+        -- Line comment `--`, only at the start or after a space, so the
+        -- postfix `x--` is not one.
+        if ch == "-" and chars[i] == "-" and (prev_char == nil or is_space(prev_char)) then
             i += 1
             while i <= #chars do
                 local c = chars[i]
                 i += 1
-                if c == "\n" then break end
+                if c == "\n" then
+                    prev_char = c
+                    break
+                end
             end
+            word = {}
             continue
         end
 
@@ -155,23 +210,62 @@ function EngineMethods:analyze_buffer()
         elseif ch == "]" then
             bracket_depth = math.max(bracket_depth - 1, 0)
         elseif ch == "{" then
+            if opens_block(prev) then
+                if elseif_depth == brace_depth then
+                    elseif_depth = nil
+                end
+                if fn_bodies[#fn_bodies] == brace_depth then
+                    table.remove(fn_bodies)
+                    block_depth = math.max(block_depth - 1, 0)
+                elseif prev == "do" then
+                    block_depth = math.max(block_depth - 1, 0)
+                end
+            end
             brace_depth += 1
         elseif ch == "}" then
             brace_depth = math.max(brace_depth - 1, 0)
         elseif is_word_char(ch) then
+            if #word == 0 then
+                word_after_member = prev_non_ws == "." or prev_non_ws == ":"
+            end
             table.insert(word, ch)
             if not is_word_char(chars[i]) then
                 local w = table.concat(word)
-                if BLOCK_OPENERS[w] then
-                    block_depth += 1
-                elseif BLOCK_CLOSERS[w] then
-                    block_depth = math.max(block_depth - 1, 0)
+                if not word_after_member then
+                    if w == "function" then
+                        block_depth += 1
+                        table.insert(fn_bodies, brace_depth)
+                    elseif w == "then" then
+                        if elseif_depth == brace_depth then
+                            elseif_depth = nil
+                        else
+                            block_depth += 1
+                        end
+                    elseif w == "do" or w == "repeat" then
+                        block_depth += 1
+                    elseif w == "elseif" then
+                        elseif_depth = brace_depth
+                    elseif w == "end" or w == "until" then
+                        block_depth = math.max(block_depth - 1, 0)
+                    end
+                    -- A statement keyword means the function header is over.
+                    if STATEMENT_KEYWORDS[w] then
+                        fn_bodies = {}
+                    end
                 end
+                prev = w
                 word = {}
+                word_after_member = false
             end
         else
             word = {}
+            word_after_member = false
         end
+        if not is_space(ch) and not is_word_char(ch) then
+            prev = joined_symbol(prev, ch)
+        end
+        prev_char = ch
+        if not is_space(ch) then prev_non_ws = ch end
     end
 
     if quote == "'" or quote == "\"" then

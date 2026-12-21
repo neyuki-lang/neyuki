@@ -18,7 +18,7 @@ local Attr = require("ast/attr")
 local SpanM = require("ast/span")
 local Op = require("ast/op")
 
-local Expr = ExprM.Expr
+local Expr, InterpPart = ExprM.Expr, ExprM.InterpPart
 local Stmt = StmtM.Stmt
 local Literal = LiteralM.Literal
 local AttributeArg = Attr.AttributeArg
@@ -200,8 +200,9 @@ local function is_match_statement(parser): boolean
             end
             if depth == 0 and i <= #parser.tokens then
                 local after = parser.tokens[i]
-                return (after.kind == "name" or after.kind == "keyword")
-                    and (after.value == "case" or after.value == "default" or after.value == "end")
+                return ((after.kind == "name" or after.kind == "keyword")
+                        and (after.value == "case" or after.value == "default" or after.value == "end"))
+                    or is_symbol_token(after, "{")
             end
             return false
         end
@@ -259,6 +260,7 @@ end
 local function at_clause_end(parser): boolean
     return parser:is_eof()
         or parser:check_keyword("end")
+        or parser:check_symbol("}")
         or parser:check_keyword("else")
         or parser:check_keyword("elseif")
         or parser:check_keyword("until")
@@ -376,8 +378,9 @@ local function parse_function(parser, is_const: boolean, is_global: boolean)
         return_type = read_type_annotation(parser)
     end
 
-    local body = parse_block_until_any(parser, { "end" })
-    parser:expect_keyword_or_recover("end")
+    local close = parser:open_block(nil)
+    local body = parse_block_until_any(parser, { close })
+    parser:close_block(close)
     return Stmt.Function(name, is_const, is_global, params, return_type, body, NodeId.next())
 end
 
@@ -437,23 +440,49 @@ StmtP.parse_binding = parse_binding
 
 local function parse_do(parser)
     parser:expect_keyword("do")
-    local body = parse_block_until_any(parser, { "end" })
-    parser:expect_keyword_or_recover("end")
+    local close = parser:open_block(nil)
+    local body = parse_block_until_any(parser, { close })
+    parser:close_block(close)
     return StmtM.if_stmt(ExprM.bool(true), body, {}, nil, NodeId.next())
 end
 
 StmtP.parse_do = parse_do
 
 local IF_BRANCH_END = { "else", "elseif", "end" }
+local BRACE_END = { "}" }
 
 local function parse_if(parser)
     parser:expect_keyword("if")
     local condition = parse_expr(parser)
-    parser:expect_keyword_or_recover("then")
-    local then_branch = parse_block_until_any(parser, IF_BRANCH_END)
-
     local else_if_branches = {}
     local else_branch = nil
+
+    -- `if c { } elseif d { } else { }`. `else if` nests the next `if`,
+    -- which closes itself, so it reads like `elseif`.
+    if parser:match_symbol("{") then
+        local then_block = parse_block_until_any(parser, BRACE_END)
+        parser:expect_symbol_or_recover("}")
+        while parser:match_keyword("elseif") do
+            local next_condition = parse_expr(parser)
+            parser:expect_symbol("{")
+            local next_branch = parse_block_until_any(parser, BRACE_END)
+            parser:expect_symbol_or_recover("}")
+            table.insert(else_if_branches, { condition = next_condition, body = next_branch })
+        end
+        if parser:match_keyword("else") then
+            if parser:check_keyword("if") then
+                else_branch = { parse_statement(parser) }
+            else
+                parser:expect_symbol("{")
+                else_branch = parse_block_until_any(parser, BRACE_END)
+                parser:expect_symbol_or_recover("}")
+            end
+        end
+        return StmtM.if_stmt(condition, then_block, else_if_branches, else_branch, NodeId.next())
+    end
+
+    parser:expect_keyword_or_recover("then")
+    local then_branch = parse_block_until_any(parser, IF_BRANCH_END)
     while parser:check_keyword("elseif") do
         parser:expect_keyword("elseif")
         local next_condition = parse_expr(parser)
@@ -478,22 +507,25 @@ local function parse_numeric_for(parser, var: string, start)
     if parser:match_symbol(",") then
         step = parse_expr(parser)
     end
-    parser:expect_keyword_or_recover("do")
-    local body = parse_block_until_any(parser, { "end" })
-    parser:expect_keyword_or_recover("end")
+    local close = parser:open_block("do")
+    local body = parse_block_until_any(parser, { close })
+    parser:close_block(close)
     return StmtM.numeric_for(var, start, finish, step, body, NodeId.next())
 end
 
 local function parse_generic_for(parser, first_name: string)
     local vars = { first_name }
-    if parser:match_symbol(",") then
+    while parser:match_symbol(",") do
+        if #vars >= 200 then
+            parser:fail(`[line {parser:peek().line}] too many loop variables in generic 'for'`)
+        end
         table.insert(vars, parser:expect_name())
     end
     parser:expect_keyword("in")
     local source = parse_expr(parser)
-    parser:expect_keyword_or_recover("do")
-    local body = parse_block_until_any(parser, { "end" })
-    parser:expect_keyword_or_recover("end")
+    local close = parser:open_block("do")
+    local body = parse_block_until_any(parser, { close })
+    parser:close_block(close)
     return Stmt.For(vars, source, body, NodeId.next())
 end
 
@@ -512,9 +544,9 @@ StmtP.parse_for = parse_for
 local function parse_while(parser)
     parser:expect_keyword("while")
     local condition = parse_expr(parser)
-    parser:expect_keyword_or_recover("do")
-    local body = parse_block_until_any(parser, { "end" })
-    parser:expect_keyword_or_recover("end")
+    local close = parser:open_block("do")
+    local body = parse_block_until_any(parser, { close })
+    parser:close_block(close)
     return Stmt.While(condition, body, NodeId.next())
 end
 
@@ -522,10 +554,17 @@ StmtP.parse_while = parse_while
 
 local function parse_repeat(parser)
     parser:expect_keyword("repeat")
-    local body = parse_block_until_any(parser, { "until" })
+    local body = nil
+    if parser:match_symbol("{") then
+        body = parse_block_until_any(parser, BRACE_END)
+        parser:expect_symbol_or_recover("}")
+    else
+        body = parse_block_until_any(parser, { "until" })
+    end
     local condition = nil
     if parser.recovering and not parser:check_keyword("until") then
-        parser:record_error_msg(`[line {parser:peek().line}] expected keyword "until"`)
+        local tok = parser:peek()
+        parser:record_error_msg(`[line {tok.line}] expected keyword "until", got {LiteralM.debug_str(tok.value)}`)
         condition = ExprM.bool(true)
     else
         parser:expect_keyword("until")
@@ -584,9 +623,12 @@ local function parse_enum(parser)
     local enum_name = parser:expect_name()
     local table_entries = {}
 
-    while not parser:check_word("end") and not parser:is_eof() do
+    -- `enum E { A, B }` closes with `}`, `enum E A B end` with `end`.
+    local close = parser:open_block(nil)
+
+    while not parser:at_block_end(close) and not parser:is_eof() do
         while parser:match_symbol(";") or parser:match_symbol(",") do end
-        if parser:check_word("end") then break end
+        if parser:at_block_end(close) then break end
         local variant_name = parser:expect_name()
         local fields = {}
         if parser:match_symbol("(") then
@@ -619,7 +661,7 @@ local function parse_enum(parser)
         while parser:match_symbol(";") or parser:match_symbol(",") do end
     end
 
-    parser:expect_keyword_or_recover("end")
+    parser:close_block(close)
 
     local initializer = Expr.Table(table_entries, NodeId.next())
     return Stmt.Local(enum_name, true, false, nil, initializer, NodeId.next())
@@ -629,11 +671,38 @@ StmtP.parse_enum = parse_enum
 
 -- Match -------------------------------------------------------------------------
 
--- The index of the last `:` at bracket depth 0 before the next clause, so
--- `case x if t:m():` keeps `t:m()` a method call.
+-- Whether `tok`, right after a call `name(...)`, continues the guard, so
+-- that the `:` before the name was a method call.
+local function is_case_guard_continuation(tok): boolean
+    if tok == nil then return false end
+    if tok.kind == "symbol" then
+        local v = tok.value
+        return v == ":" or v == "." or v == "[" or v == "("
+            or ActionHelper.infix_binding_power(v) != nil
+    end
+    return tok.kind == "keyword" and ActionHelper.infix_binding_power(tok.value) != nil
+end
+
+-- The index after the `)` that closes the `(` right before `i`.
+local function skip_call_args(parser, i: int): int
+    local depth = 1
+    while i <= #parser.tokens and depth > 0 do
+        local tok = parser.tokens[i]
+        if is_symbol_token(tok, "(") then
+            depth += 1
+        elseif is_symbol_token(tok, ")") then
+            depth -= 1
+        end
+        i += 1
+    end
+    return i
+end
+
+-- The index of the `:` that ends a `case` head: the first one at bracket
+-- depth 0 that is not a method call inside the guard, so
+-- `case x if t:m() > 0:` keeps `t:m()` a method call.
 local function find_case_colon(parser): int?
     local depth = 0
-    local last_colon = nil
     local i = parser.pos
     while i <= #parser.tokens do
         local tok = parser.tokens[i]
@@ -642,18 +711,30 @@ local function find_case_colon(parser): int?
             if v == "(" or v == "[" or v == "{" then
                 depth += 1
             elseif v == ")" or v == "]" or v == "}" then
-                depth = math.max(depth - 1, 0)
+                -- A closer with nothing open ends the enclosing block, such
+                -- as the `}` of `match x { ... }`.
+                if depth == 0 then return nil end
+                depth -= 1
             elseif v == ":" and depth == 0 then
-                last_colon = i
+                local t1 = parser.tokens[i + 1]
+                if t1 == nil or t1.kind != "name" or not is_symbol_token(parser.tokens[i + 2], "(") then
+                    return i
+                end
+                local after = skip_call_args(parser, i + 3)
+                if not is_case_guard_continuation(parser.tokens[after]) then
+                    return i
+                end
+                i = after
+                continue
             end
         end
         if depth == 0 and (tok.kind == "name" or tok.kind == "keyword")
             and (tok.value == "case" or tok.value == "default" or tok.value == "end") then
-            break
+            return nil
         end
         i += 1
     end
-    return last_colon
+    return nil
 end
 
 local function binary(left, op, right)
@@ -689,7 +770,7 @@ local function parse_variant_pattern_args(parser, match_var, enum_name: string?,
     local arg_idx = 1
     if not parser:check_symbol(")") then
         while true do
-            if parser:match_symbol("_") then
+            if parser:match_word("_") then
                 -- Wildcard
             elseif parser:peek().kind == "number"
                 or parser:peek().kind == "string"
@@ -759,6 +840,17 @@ local function substitute_expr(expr, from: string, to)
     if v == "Variable" then
         if expr.name == from then return to end
         return expr
+    elseif v == "Paren" then
+        return Expr.Paren(substitute_expr(expr.expr, from, to), expr.id)
+    elseif v == "Interp" then
+        local parts = {}
+        for i, part in ipairs(expr.parts) do
+            if part.__variant == "Expr" then
+                part = InterpPart.Expr(substitute_expr(part.expr, from, to))
+            end
+            parts[i] = part
+        end
+        return Expr.Interp(parts, expr.id)
     elseif v == "Unary" then
         return Expr.Unary(expr.op, substitute_expr(expr.expr, from, to), expr.id)
     elseif v == "Binary" then
@@ -795,10 +887,10 @@ end
 
 StmtP.substitute_expr = substitute_expr
 
--- The statements of one clause, up to the next clause or `end`.
-local function parse_clause_body(parser, into: {any}): {any}
+-- The statements of one clause, up to the next clause or `close`.
+local function parse_clause_body(parser, close: string, into: {any}): {any}
     while not parser:check_word("case") and not parser:check_word("default")
-        and not parser:check_word("end") and not parser:is_eof() do
+        and not parser:at_block_end(close) and not parser:is_eof() do
         table.insert(into, parse_statement(parser))
     end
     return into
@@ -832,28 +924,30 @@ local function parse_match(parser)
 
     local cases = {}
     local default_body = nil
+    -- `match x { case ... }` closes with `}`, `match x case ... end` with `end`.
+    local close = parser:open_block(nil)
 
-    while not parser:check_word("end") and not parser:is_eof() do
+    while not parser:at_block_end(close) and not parser:is_eof() do
         if parser:match_word("default") then
             parser:expect_symbol(":")
-            default_body = parse_clause_body(parser, {})
+            default_body = parse_clause_body(parser, close, {})
         elseif parser:match_word("case") then
-            if parser:match_symbol("_") then
+            if parser:match_word("_") then
                 parser:expect_symbol(":")
-                default_body = parse_clause_body(parser, {})
+                default_body = parse_clause_body(parser, close, {})
             else
                 parser.case_colon_pos = find_case_colon(parser)
                 local ok, condition, bindings = parser:try(parse_case_head, parser, match_var_name)
                 parser.case_colon_pos = nil
                 if not ok then parser:fail(condition) end
-                table.insert(cases, { condition = condition, body = parse_clause_body(parser, bindings) })
+                table.insert(cases, { condition = condition, body = parse_clause_body(parser, close, bindings) })
             end
         else
-            parser:fail(`[line {parser:peek().line}] expected 'case', 'default', or 'end' in match statement`)
+            parser:fail(`[line {parser:peek().line}] expected 'case', 'default', or '{close}' in match statement`)
         end
     end
 
-    parser:expect_keyword_or_recover("end")
+    parser:close_block(close)
 
     local inner_if = nil
     if #cases == 0 then
@@ -931,7 +1025,7 @@ end
 
 StmtP.parse_statement = parse_statement
 
--- Statements up to one of `end_words` (keywords), which is not consumed.
+-- Statements up to one of `end_words` (keywords, or `}`), which is not consumed.
 -- While recovering, a statement that fails is recorded and skipped.
 parse_block_until_any = function(parser, end_words: {string}): {any}
     local block = {}
@@ -942,7 +1036,7 @@ parse_block_until_any = function(parser, end_words: {string}): {any}
         end
         local hit = false
         for _, word in ipairs(end_words) do
-            if parser:check_keyword(word) then
+            if parser:at_block_end(word) then
                 hit = true
                 break
             end

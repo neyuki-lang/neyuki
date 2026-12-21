@@ -42,6 +42,91 @@ local function var(name: string)
 end
 
 describe("parser", function()
+    it("parses brace blocks like keyword blocks", function()
+        local pairs_ = {
+            { "local function abc(a) { return a }", "local function abc(a) return a end" },
+            { "function T:m(x): number { return x }", "function T:m(x): number return x end" },
+            { "function f(): {number} { return {1} }", "function f(): {number} return {1} end" },
+            {
+                "local f = function(a: string?): string? { return a }",
+                "local f = function(a: string?): string? return a end",
+            },
+            { "while true { break }", "while true do break end" },
+            { "for i = 1, 10, 2 { print(i) }", "for i = 1, 10, 2 do print(i) end" },
+            { "for k, v in pairs(t) { print(k, v) }", "for k, v in pairs(t) do print(k, v) end" },
+            { "do { local x = {} }", "do local x = {} end" },
+            { "repeat { n = n + 1 } until n > 3", "repeat n = n + 1 until n > 3" },
+            { "if t ?? {} { return }", "if t ?? {} then return end" },
+            {
+                "if a { x() } elseif b { y() } else { z() }",
+                "if a then x() elseif b then y() else z() end",
+            },
+            {
+                "if a { x() } else if b { y() } else { z() }",
+                "if a then x() else if b then y() else z() end end",
+            },
+            { "enum Color { Red, Green(v) }", "enum Color Red, Green(v) end" },
+        }
+        for _, pair in ipairs(pairs_) do
+            expect_tree(parse(pair[1]), (parse(pair[2])))
+        end
+    end)
+
+    it("parses a brace match and rejects mixed or unclosed blocks", function()
+        expect(#parse("match x {\ncase 1: print(1)\ndefault: print(2)\n}\nprint(x)")):toBe(2)
+        for _, source in ipairs({
+            "if a { x() } else z() end",
+            "if a { x() } elseif b then y() end",
+            "while true { break",
+            "if a then x() }",
+        }) do
+            parse_err(source)
+        end
+    end)
+
+    it("groups right-associative and unary operators", function()
+        local program = parse("local a = 2 ^ 3 ^ 2\nlocal b = -2 ^ 2\nlocal c = \"x\" .. \"y\" .. \"z\"")
+        expect(program[1].initializer.right.op == BinOp.Pow):toBe(true)
+        expect(program[2].initializer.__variant):toBe("Unary")
+        expect(program[2].initializer.expr.op == BinOp.Pow):toBe(true)
+        expect(program[3].initializer.right.op == BinOp.Concat):toBe(true)
+    end)
+
+    it("indexes with a variable named cite", function()
+        expect(parse("local v = t[cite]")[1].initializer.__variant):toBe("Index")
+    end)
+
+    it("rejects stray block ends", function()
+        for _, source in ipairs({ "end", "local x = 1\nend", "else", "elseif", "until" }) do
+            expect(contains(parse_err(source), "outside block")):toBe(true)
+        end
+    end)
+
+    it("reads .. after a hex literal", function()
+        expect(parse("local s = 0x1..0x2")[1].initializer.op == BinOp.Concat):toBe(true)
+    end)
+
+    it("parses a generic for with three variables", function()
+        expect(#parse("for a, b, c in iter() do print(a, b, c) end")[1].vars):toBe(3)
+    end)
+
+    it("parses wildcards, method calls and guards in match", function()
+        expect(#parse([[
+enum Pair
+    Mk(a, b)
+end
+match Pair.Mk(1, 2)
+    case Pair.Mk(_, _):
+        local n: int = obj:method()
+        print(n)
+    case Pair.Mk(x, y) if (f(x)) > 0 and `{y}` == "2":
+        print(x)
+    case _:
+        print(0)
+end
+]])):toBe(2)
+    end)
+
     it("parses local assignment and call", function()
         local program = parse("local msg = \"hello\"\nprint(msg)")
         expect_tree(program, {
@@ -410,6 +495,41 @@ describe("readline", function()
         expect(engine:feed_line("3]\n") == ChunkStatus.Complete):toBe(true)
     end)
 
+    it("waits for brace blocks", function()
+        local engine = ReadLine.new()
+        expect(engine:feed_line("local function add(a, b) {\n").__variant):toBe("Incomplete")
+        expect(engine:feed_line("    if a > b { return a }\n").__variant):toBe("Incomplete")
+        expect(engine:feed_line("}\n") == ChunkStatus.Complete):toBe(true)
+
+        for _, lines in ipairs({
+            { "do {\n", "}\n" },
+            { "while x {\n", "}\n" },
+            { "repeat {\n", "} until x\n" },
+            { "local f = function(): number { return 1 }\n" },
+            { "function f() local t = {} end\n" },
+            { "if x == \"a\" {\n", "} else {\n", "}\n" },
+        }) do
+            local e = ReadLine.new()
+            local status = nil
+            for _, line in ipairs(lines) do
+                status = e:feed_line(line)
+            end
+            expect(status == ChunkStatus.Complete):toBe(true)
+        end
+    end)
+
+    it("handles elseif, members named like keywords and x--", function()
+        local engine = ReadLine.new()
+        expect(engine:feed_line("if a then\n").__variant):toBe("Incomplete")
+        expect(engine:feed_line("elseif b then\n").__variant):toBe("Incomplete")
+        expect(engine:feed_line("end\n") == ChunkStatus.Complete):toBe(true)
+        engine:take_chunk()
+        expect(engine:feed_line("local v = t.then\n") == ChunkStatus.Complete):toBe(true)
+        engine:take_chunk()
+        expect(engine:feed_line("x--; if y then\n").__variant):toBe("Incomplete")
+        expect(engine:feed_line("end\n") == ChunkStatus.Complete):toBe(true)
+    end)
+
     it("keeps a history", function()
         local engine = ReadLine.new()
         engine:feed_line("print(1)\n")
@@ -480,6 +600,13 @@ describe("type expressions", function()
         expect(parse_type("void") == TypeExpr.Never):toBe(true)
         expect(parse_type("") == TypeExpr.Any):toBe(true)
         expect(parse_type("   ") == TypeExpr.Any):toBe(true)
+    end)
+
+    it("bounds deep nesting", function()
+        parse_type(string.rep("(", 200) .. "int" .. string.rep(")", 200))
+        parse_type(string.rep("[", 200) .. "int" .. string.rep("]", 200))
+        parse_type(string.rep("int -> ", 200) .. "int")
+        parse_type("int" .. string.rep("?", 500))
     end)
 
     it("prints types back", function()

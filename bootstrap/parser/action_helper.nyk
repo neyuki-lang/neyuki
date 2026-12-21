@@ -57,7 +57,8 @@ local BINARY_PRECEDENCE = {
     ["^"] = 12,
 }
 
-local PREFIX_BINDING_POWER = { ["not"] = 25, ["-"] = 25, ["~"] = 25, ["#"] = 25 }
+-- Above `*`, `/`, `//` and `%`, and below `^` (docs/spec.md).
+local PREFIX_BINDING_POWER = { ["not"] = 23, ["-"] = 23, ["~"] = 23, ["#"] = 23 }
 
 local PARSE_BINOP = {
     ["+"] = BinOp.Add,
