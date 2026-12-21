@@ -13,14 +13,15 @@ bytecode, byte for byte.
 | `compiler.nyk` | `neyuki compile` (the command line) |
 | `compiler/mod.nyk` | `compile_program` in `src/compiler/mod.rs` (the pipeline) |
 | `compiler/normalize.nyk` | the AST depth check and normalization |
+| `compiler/import_all.nyk` | `--!importall` |
 | `compiler/constant_fold.nyk` | the constant folder |
 | `compiler/hir.nyk`, `compiler/thir.nyk` | HIR and THIR lowering |
 | `compiler/mir/` | MIR lowering, the MIR optimizer and MIR to IR |
 | `compiler/ir/` | the IR, its CFG, analyses, optimizer, inliner and bytecode emitter |
 | `compiler/proto.nyk` | function prototypes and bytecode serialization |
 
-Not ported yet: the semantic checker (a program with a type error still
-compiles) and `--!importall`, which the compiler rejects.
+Not ported yet: the semantic checker, so a program Rust would reject for a type
+error or an undefined name still compiles.
 
 ## Use
 
@@ -44,7 +45,10 @@ compilers' output only for the same path string.
   becomes `compiler_stage2.nykb`.
 
 Every Stage 2 file must equal its Stage 1 file bit for bit. `tests/bootstrap.rs`
-checks this with `cargo test --test bootstrap`. By hand, from `bootstrap/`:
+checks this with `cargo test --test bootstrap`. It also compiles every script in
+`tests/` and `examples/` with both compilers and compares the bytecode, so a
+change to the Rust parser or compiler that needs porting here fails the test
+suite. By hand, from `bootstrap/`:
 
 ```bash
 mkdir -p /tmp/stage1/compiler && neyuki compile compiler.nyk /tmp/stage1/compiler.nykb

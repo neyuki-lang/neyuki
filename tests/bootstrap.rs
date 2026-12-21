@@ -13,11 +13,15 @@
 //! so the compiler's `require`s load the Stage 1 bytecode (the entry script's
 //! directory is searched first).
 //!
+//! Compiling its own source only covers the syntax the compiler uses itself, so
+//! the Stage 1 compiler also compiles every script in `tests/` and `examples/`,
+//! which must match the Rust compiler as well.
+//!
 //! It also runs the Neyuki tests in `bootstrap/tests/`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 fn neyuki() -> Command {
     Command::new(env!("CARGO_BIN_EXE_neyuki"))
@@ -81,54 +85,129 @@ fn parallel<T: Sync>(items: &[T], f: impl Fn(&T) + Sync) {
     });
 }
 
-#[test]
-fn stage2_equals_stage1() {
-    let mut files = Vec::new();
-    sources(&bootstrap_dir(), "", &mut files);
-    assert!(
-        files.iter().any(|f| f == "compiler.nyk"),
-        "bootstrap/compiler.nyk is missing"
-    );
+/// The files under `bootstrap/` and the directory Stage 1 is in.
+struct Stage1 {
+    files: Vec<String>,
+    work: PathBuf,
+}
 
-    let work = std::env::temp_dir().join(format!("neyuki-bootstrap-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    let stage1 = work.join("stage1");
-    let stage2 = work.join("stage2");
-    for file in &files {
-        for stage in [&stage1, &stage2] {
-            let parent = stage.join(file);
-            std::fs::create_dir_all(parent.parent().unwrap()).unwrap();
-        }
+fn output(stage: &Path, file: &str) -> PathBuf {
+    stage.join(format!("{file}b"))
+}
+
+fn create_parents(stage: &Path, files: &[String]) {
+    for file in files {
+        std::fs::create_dir_all(output(stage, file).parent().unwrap()).unwrap();
     }
-    let output = |stage: &Path, file: &str| stage.join(format!("{file}b"));
+}
 
-    parallel(&files, |file| {
-        let mut cmd = neyuki();
-        cmd.arg("compile").arg(file).arg(output(&stage1, file));
-        run(cmd, &format!("stage 1 ({file})"));
-    });
+/// Compiles every file under `bootstrap/` with the Rust compiler, once for all
+/// tests here.
+fn stage1() -> &'static Stage1 {
+    static STAGE1: OnceLock<Stage1> = OnceLock::new();
+    STAGE1.get_or_init(|| {
+        let mut files = Vec::new();
+        sources(&bootstrap_dir(), "", &mut files);
+        assert!(
+            files.iter().any(|f| f == "compiler.nyk"),
+            "bootstrap/compiler.nyk is missing"
+        );
+        // Reused by the next run, so nothing piles up in the temp directory.
+        let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join("bootstrap");
+        let _ = std::fs::remove_dir_all(&work);
+        let stage1 = work.join("stage1");
+        create_parents(&stage1, &files);
+        parallel(&files, |file| {
+            compile_with_rust(file, &output(&stage1, file));
+        });
+        Stage1 { files, work }
+    })
+}
 
-    let compiler = output(&stage1, "compiler.nyk");
-    parallel(&files, |file| {
-        let mut cmd = neyuki();
-        cmd.arg(&compiler).arg(file).arg(output(&stage2, file));
-        run(cmd, &format!("stage 2 ({file})"));
-    });
+fn compile_with_rust(file: &str, out: &Path) {
+    let mut cmd = neyuki();
+    cmd.arg("compile").arg(file).arg(out);
+    run(cmd, &format!("the Rust compiler ({file})"));
+}
 
+/// Compiles `file` with the self-hosted compiler from Stage 1.
+fn compile_self_hosted(file: &str, out: &Path) {
+    let mut cmd = neyuki();
+    cmd.arg(output(&stage1().work.join("stage1"), "compiler.nyk"))
+        .arg(file)
+        .arg(out);
+    run(cmd, &format!("the self-hosted compiler ({file})"));
+}
+
+fn assert_same(files: &[String], rust: &Path, self_hosted: &Path) {
     let differ: Vec<&String> = files
         .iter()
         .filter(|file| {
-            let a = std::fs::read(output(&stage1, file)).unwrap();
-            let b = std::fs::read(output(&stage2, file)).unwrap();
-            a != b
+            std::fs::read(output(rust, file)).unwrap()
+                != std::fs::read(output(self_hosted, file)).unwrap()
         })
         .collect();
     assert!(
         differ.is_empty(),
-        "stage 2 bytecode differs from stage 1 for: {differ:?} (outputs kept in {})",
-        work.display()
+        "the self-hosted compiler's bytecode differs from the Rust compiler's for: {differ:?} \
+         (outputs kept in {} and {}). After a change to the Rust parser or compiler, port it to \
+         bootstrap/.",
+        rust.display(),
+        self_hosted.display()
     );
-    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn stage2_equals_stage1() {
+    let Stage1 { files, work } = stage1();
+    let stage2 = work.join("stage2");
+    create_parents(&stage2, files);
+    parallel(files, |file| {
+        compile_self_hosted(file, &output(&stage2, file))
+    });
+    assert_same(files, &work.join("stage1"), &stage2);
+}
+
+#[test]
+fn scripts_compile_like_the_rust_compiler() {
+    let work = &stage1().work;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut names = Vec::new();
+    for dir in ["tests", "examples"] {
+        sources(&root.join(dir), &format!("{dir}/"), &mut names);
+    }
+
+    // One script that uses every bundled module through `--!importall`, so the
+    // self-hosted compiler's list of them cannot fall behind `lib/`.
+    let mut modules = Vec::new();
+    sources(&root.join("lib"), "", &mut modules);
+    let uses: String = modules
+        .iter()
+        .map(|file| format!("print({})\n", file.trim_end_matches(".nyk")))
+        .collect();
+    let import_all = work.join("import_all.nyk");
+    std::fs::write(&import_all, format!("--!importall\n{uses}")).unwrap();
+
+    // (path to compile, name of the output)
+    let mut scripts: Vec<(String, String)> = names
+        .into_iter()
+        .map(|name| (format!("../{name}"), name))
+        .collect();
+    scripts.push((
+        import_all.to_str().unwrap().to_string(),
+        "import_all.nyk".to_string(),
+    ));
+    let outputs: Vec<String> = scripts.iter().map(|(_, name)| name.clone()).collect();
+
+    let rust = work.join("scripts-rust");
+    let self_hosted = work.join("scripts-self-hosted");
+    create_parents(&rust, &outputs);
+    create_parents(&self_hosted, &outputs);
+    parallel(&scripts, |(path, name)| {
+        compile_with_rust(path, &output(&rust, name));
+        compile_self_hosted(path, &output(&self_hosted, name));
+    });
+    assert_same(&outputs, &rust, &self_hosted);
 }
 
 /// The Neyuki tests in `bootstrap/tests/` (lexer, parser and compiler).
