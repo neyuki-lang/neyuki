@@ -8,6 +8,7 @@
 
 local Parser = require("parser/mod")
 local NormalizeM = require("compiler/normalize")
+local ImportAllM = require("compiler/import_all")
 local FoldM = require("compiler/constant_fold")
 local HirM = require("compiler/hir")
 local ThirM = require("compiler/thir")
@@ -20,16 +21,6 @@ local CodegenM = require("compiler/ir/codegen")
 local ProtoM = require("compiler/proto")
 
 local CompilerM = {}
-
--- Whether the leading comment lines hold `--!importall` (`has_import_all`).
-local function has_import_all(source: string): boolean
-    for line in (source .. "\n"):gmatch("([^\n]*)\n") do
-        local trimmed = line:match("^%s*(.-)%s*$")
-        if trimmed != "" and trimmed:sub(1, 2) != "--" then return false end
-        if trimmed == "--!importall" then return true end
-    end
-    return false
-end
 
 local function render_errors(chunk: string, errors: {any}): string
     local lines = {}
@@ -54,8 +45,12 @@ function CompilerM.parse(source: string, chunk: string)
             return nil, `{chunk}:1:1: {err}`
         end
         stmts = NormalizeM.normalize(stmts)
-        if has_import_all(source) then
-            return nil, `{chunk}: --!importall is not supported by the self-hosted compiler yet`
+        if ImportAllM.has_import_all(source) then
+            local program = Parser.new(ImportAllM.imports(stmts)):parse_program()
+            for _, stmt in ipairs(stmts) do
+                table.insert(program, stmt)
+            end
+            stmts = program
         end
     end
     if #errors > 0 then

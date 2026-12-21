@@ -8,6 +8,7 @@ local describe, it, expect = test.describe, test.it, test.expect
 
 local CompilerM = require("compiler/mod")
 local ProtoM = require("compiler/proto")
+local ImportAllM = require("compiler/import_all")
 
 local function compile(source: string, opt_level: string)
     local proto, err = CompilerM.compile_program(source, "test.nyk", opt_level)
@@ -101,10 +102,30 @@ describe("errors", function()
         expect(proto):toBe(nil)
         expect(err:sub(1, 10)):toBe("bad.nyk:1:")
     end)
+end)
 
-    it("rejects --!importall", function()
-        local proto, err = CompilerM.compile_program("--!importall\nprint(1)", "imp.nyk", "O1")
-        expect(proto):toBe(nil)
-        expect(err:find("importall", 1, true) != nil):toBe(true)
+describe("--!importall", function()
+    local function imports(body: string): string
+        return ImportAllM.imports((CompilerM.parse(body, "test.nyk")))
+    end
+
+    it("must come before code", function()
+        expect(ImportAllM.has_import_all("-- about\n\n--!importall\nprint(1)")):toBe(true)
+        expect(ImportAllM.has_import_all("print(1)\n--!importall")):toBe(false)
+        expect(ImportAllM.has_import_all("--!importall now\nprint(1)")):toBe(false)
+    end)
+
+    it("imports the undeclared modules used, in order", function()
+        expect(imports("print(http, fs)\nlocal csv = 1\nprint(csv, x.toml)"))
+            :toBe("local fs = require(\"@neyuki/fs\")\nlocal http = require(\"@neyuki/http\")\n")
+    end)
+
+    it("follows the checker's scopes", function()
+        expect(imports("local fs = fs")):toBe("")
+        expect(imports("print(log())\nfunction log() end")):toBe("")
+        expect(imports("local function f(io) return io end")):toBe("")
+        expect(imports("do return 1 print(io) end")):toBe("")
+        expect(imports("do local io = 1 end\nprint(io)")):toBe("local io = require(\"@neyuki/io\")\n")
+        expect(imports("function net.f() end")):toBe("local net = require(\"@neyuki/net\")\n")
     end)
 end)
