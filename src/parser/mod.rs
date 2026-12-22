@@ -3,7 +3,7 @@
 pub mod action_helper;
 pub mod error;
 pub mod expr;
-mod pattern;
+mod case_pattern;
 pub mod readline;
 pub mod stmt;
 pub mod tokenizer;
