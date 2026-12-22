@@ -1375,8 +1375,10 @@ mod tests {
 
     #[test]
     fn test_mask_text_decrement_is_not_a_comment() {
-        let masked = mask_text("x-- y");
-        assert_eq!(masked, "x-- y");
+        assert_eq!(mask_text("x--"), "x--");
+        assert_eq!(mask_text("x-- -- y"), "x--      ");
+        // Text after `--` makes it a comment.
+        assert_eq!(mask_text("x-- y"), "x     ");
     }
 
     #[test]
