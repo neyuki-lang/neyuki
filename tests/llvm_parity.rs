@@ -3724,7 +3724,8 @@ print(ok, err, after > 90)
     let run = build_and_run(&script, &exe, &clang);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        run.stdout, "true\ttrue\nfalse\tfrom __gc\ttrue\n",
+        run.stdout.replace("\r\n", "\n"),
+        "true\ttrue\nfalse\tfrom __gc\ttrue\n",
         "{}",
         run.stderr
     );
@@ -3907,7 +3908,7 @@ bounded("cycles")
     let run = build_and_run(&script, &exe, &clang);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        run.stdout,
+        run.stdout.replace("\r\n", "\n"),
         "tables\ttrue\nstrings\ttrue\nbuffers\ttrue\nlists\ttrue\ncoroutines\ttrue\ncycles\ttrue\n",
         "{}",
         run.stderr
