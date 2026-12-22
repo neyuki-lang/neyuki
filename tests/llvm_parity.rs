@@ -2982,7 +2982,9 @@ print(Item {}.id, Item.new().id, Item { id = 9 }.id, n)
 #[test]
 fn or_range_and_struct_patterns_match_the_vm() {
     // The same program and output `tests/match_patterns.rs` checks on the VM.
-    let expected = include_str!("fixtures/match_patterns.out").replace("\\t", "\t");
+    let expected = include_str!("fixtures/match_patterns.out")
+        .replace("\r\n", "\n")
+        .replace("\\t", "\t");
     check_extern_case(
         "match_patterns",
         include_str!("fixtures/match_patterns.txt"),

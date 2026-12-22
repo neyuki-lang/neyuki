@@ -28,7 +28,7 @@ fn run(name: &str, source: &str) -> (bool, String, String) {
 fn or_range_and_struct_patterns_match_on_the_vm() {
     let (ok, stdout, stderr) = run("patterns.nyk", PROGRAM);
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, OUTPUT.replace("\\t", "\t"));
+    assert_eq!(stdout, OUTPUT.replace("\r\n", "\n").replace("\\t", "\t"));
 }
 
 #[test]
