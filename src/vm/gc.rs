@@ -172,7 +172,7 @@ fn gc_handler(t: &Rc<RefCell<VmTable>>) -> Option<Value> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GcColor {
     White,
     Gray,
