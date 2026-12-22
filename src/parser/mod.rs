@@ -93,6 +93,9 @@ pub struct Parser {
     /// returned (`local { a, b } = t` is a hidden local plus one local per
     /// name). The block loops take them right after that statement.
     pub(crate) pending: Vec<Stmt>,
+    /// Statements a function's destructured parameters expand into; the
+    /// caller of `parse_param_list` puts them at the start of the body.
+    pub(crate) prologue: Vec<Stmt>,
     /// Set while a header such as `if cond {` is being read, where a `{`
     /// after an expression opens the body instead of passing a table:
     /// `f { ... }` calls `f` with a table everywhere else. Brackets,
