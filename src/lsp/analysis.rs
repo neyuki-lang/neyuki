@@ -1378,7 +1378,7 @@ mod tests {
         assert_eq!(mask_text("x--"), "x--");
         assert_eq!(mask_text("x-- -- y"), "x--     ");
         // Text after `--` makes it a comment.
-        assert_eq!(mask_text("x-- y"), "x     ");
+        assert_eq!(mask_text("x-- y"), "x    ");
     }
 
     #[test]
