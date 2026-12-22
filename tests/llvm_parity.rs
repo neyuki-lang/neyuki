@@ -362,9 +362,7 @@ local str = {s = "a"}
 str[key()] ..= "b"
 print(str.s, c3)
 "#,
-        Expect::Output(
-            "15\t20\t30\t1\n180\t42\t3\n60\t4\t2\n2\t2\t1\n5\t2\n1\t7\t1\nab\t1\n",
-        ),
+        Expect::Output("15\t20\t30\t1\n180\t42\t3\n60\t4\t2\n2\t2\t1\n5\t2\n1\t7\t1\nab\t1\n"),
     );
 }
 
