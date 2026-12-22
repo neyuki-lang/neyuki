@@ -277,15 +277,14 @@ fn table_clone(vm: &mut VM, args: &[Value]) -> Result<Vec<Value>, String> {
     };
     let rc = Rc::new(RefCell::new(copy));
     vm.gc.register_table(&rc);
-    if let Some(mt) = rc.borrow().metatable.clone() {
-        if mt
+    if let Some(mt) = rc.borrow().metatable.clone()
+        && mt
             .borrow()
             .fields
             .get("__gc")
             .is_some_and(|h| h.is_callable())
-        {
-            vm.gc.pin_table(&rc);
-        }
+    {
+        vm.gc.pin_table(&rc);
     }
     Ok(vec![Value::table(rc)])
 }
