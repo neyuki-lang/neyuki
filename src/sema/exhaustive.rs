@@ -614,7 +614,7 @@ mod tests {
         let diags = lint_source(&source);
         let missing: Vec<_> = diags
             .iter()
-            .filter(|d| d.code == Some(ErrorCode::W0009))
+            .filter(|d| d.code == Some(ErrorCode::E0008))
             .map(|d| d.message.as_str())
             .collect();
         assert_eq!(
@@ -628,7 +628,7 @@ mod tests {
         assert!(
             !lint_source(&covered)
                 .iter()
-                .any(|d| d.code == Some(ErrorCode::W0009))
+                .any(|d| d.code == Some(ErrorCode::E0008))
         );
     }
 }
