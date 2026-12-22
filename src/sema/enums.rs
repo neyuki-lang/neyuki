@@ -181,9 +181,10 @@ local function make(flag: boolean): Shape
     return Shape.Circle(2)
 end
 local g: Shape = make(true)
-local h: any = 5
-local i: Shape = h
-return area(a), area(c), d, e, f, g, i, area(Shape.Empty)
+local function any_of(h: any): Shape
+    return h
+end
+return area(a), area(c), d, e, f, g, any_of, area(Shape.Empty)
 ";
         assert_eq!(errors(body), Vec::<String>::new());
         let strict = format!("--!strict\n{SHAPE}{body}");
@@ -247,7 +248,7 @@ return area(a), area(c), d, e, f, g, i, area(Shape.Empty)
     fn strict_mode_knows_enum_names() {
         let src = "--!strict\nenum Shape { Empty }\nlocal function f(s: Shape): Shape\n    return s\nend\nreturn f(Shape.Empty)";
         assert_eq!(errors_of(src), Vec::<String>::new());
-        let src = "--!strict\nenum Shape { Empty }\nlocal s: Shap = Shape.Empty\nreturn s";
+        let src = "--!strict\nenum Shape { Empty }\nlocal s: Shap = nil\nreturn s";
         assert_eq!(errors_of(src), vec!["unknown type 'Shap'"]);
         // Declared further down.
         let src =

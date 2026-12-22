@@ -364,7 +364,7 @@ return p, i, h, e, s, q, f
         let errs = errors(&format!("{HEAD}local p: t.Pair = \"x\"\nreturn p"));
         assert_eq!(errs.len(), 1, "{errs:?}");
         let errs = errors(&format!(
-            "{HEAD}local s: t.Shape = t.Pair {{ a = 1, b = 2 }}\nreturn s"
+            "{HEAD}local p: t.Pair = t.Pair {{ a = 1, b = 2 }}\nlocal s: t.Shape = p\nreturn s"
         ));
         assert_eq!(errs.len(), 1, "{errs:?}");
         let src = format!("{HEAD}local function f(s: t.Shape)\n    return s\nend\nreturn f(5)");
