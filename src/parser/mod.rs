@@ -158,7 +158,6 @@ impl Parser {
                 block_marks: Vec::new(),
                 pending: Vec::new(),
                 prologue: Vec::new(),
-            prologue: Vec::new(),
                 no_table_call: false,
             },
             comments,

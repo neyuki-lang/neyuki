@@ -604,10 +604,7 @@ for _, { x, y } in ipairs({}) do
     print(x)
 end";
         let at = |name: &str, line, col| (format!("unused variable '{name}'"), line, col);
-        assert_eq!(
-            unused(source),
-            [at("bee", 1, 28), at("y", 5, 13)]
-        );
+        assert_eq!(unused(source), [at("bee", 1, 28), at("y", 5, 13)]);
 
         let used = "\
 local function f({ a, b }): number
