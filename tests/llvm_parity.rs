@@ -557,7 +557,7 @@ print(\"1\" == 1, true == 1, nil == false)
 
 #[test]
 fn destructuring_declarations_match_the_vm() {
-    check_case(
+    check_extern_case(
         "destructuring",
         "\
 local function make() return { a = 1, b = 2, c = false } end
@@ -566,7 +566,7 @@ print(a, bee, c, d)
 ",
         Expect::SameAsVm,
     );
-    check_case(
+    check_extern_case(
         "destructure_nil",
         "\
 local function nothing() return nil end
