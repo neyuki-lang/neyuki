@@ -252,10 +252,7 @@ fn minimize(exe: &Path, dir: &Path, source: &str, started: Instant) -> String {
                 .chain(lines[end..].iter())
                 .cloned()
                 .collect();
-            if matches!(
-                compare(exe, dir, &join(&candidate)),
-                Verdict::Mismatch(_)
-            ) {
+            if matches!(compare(exe, dir, &join(&candidate)), Verdict::Mismatch(_)) {
                 lines = candidate;
             } else {
                 at += chunk;

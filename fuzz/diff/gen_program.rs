@@ -88,10 +88,7 @@ pub struct Gen<'a> {
 
 /// The profile chosen by `NEYUKI_FUZZ_DIFF_EDGES` (on unless it is `0`).
 pub fn edges_enabled() -> bool {
-    !matches!(
-        std::env::var("NEYUKI_FUZZ_DIFF_EDGES").as_deref(),
-        Ok("0")
-    )
+    !matches!(std::env::var("NEYUKI_FUZZ_DIFF_EDGES").as_deref(), Ok("0"))
 }
 
 pub fn generate_program(rng: &mut StdRng, edges: bool) -> String {
@@ -506,7 +503,11 @@ impl Gen<'_> {
                     let e = self.num(2);
                     let e = if self.edges { e } else { self.bound(e) };
                     let op = self.compound_op(guarded);
-                    self.assign(guarded, format!("{}.{} {} {}", r, f, op, e), &format!("{}.{}", r, f));
+                    self.assign(
+                        guarded,
+                        format!("{}.{} {} {}", r, f, op, e),
+                        &format!("{}.{}", r, f),
+                    );
                 }
             }
             9 if nested && !self.in_loop => {
@@ -588,7 +589,10 @@ impl Gen<'_> {
                 let x = self.fresh("x");
                 let op = self.pick(&["+=", "-="]);
                 self.line(&format!("local {} = 0", acc));
-                self.line(&format!("for _, {} in {} do {} {} {} end", x, t, acc, op, x));
+                self.line(&format!(
+                    "for _, {} in {} do {} {} {} end",
+                    x, t, acc, op, x
+                ));
                 self.line(&format!("print({})", acc));
                 self.nums.push(acc);
             }
@@ -620,7 +624,11 @@ impl Gen<'_> {
                     let e = self.num(2);
                     let e = if self.edges { e } else { self.bound(e) };
                     let op = self.compound_op(guarded);
-                    self.assign(guarded, format!("{}.{} {} {}", p, f, op, e), &format!("{}.{}", p, f));
+                    self.assign(
+                        guarded,
+                        format!("{}.{} {} {}", p, f, op, e),
+                        &format!("{}.{}", p, f),
+                    );
                 }
             }
             19 if !self.in_loop => {
