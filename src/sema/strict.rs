@@ -148,10 +148,7 @@ impl<'a> SemanticAnalyzer<'a> {
                 } else if self.strict && !self.is_known_type_name(name) {
                     out.push((
                         name.clone(),
-                        format!(
-                            "declare it with 'type {} = ...', or fix the spelling",
-                            name
-                        ),
+                        format!("declare it with 'type {} = ...', or fix the spelling", name),
                     ));
                 }
             }

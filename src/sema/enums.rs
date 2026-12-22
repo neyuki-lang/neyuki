@@ -250,7 +250,8 @@ return area(a), area(c), d, e, f, g, i, area(Shape.Empty)
         let src = "--!strict\nenum Shape { Empty }\nlocal s: Shap = Shape.Empty\nreturn s";
         assert_eq!(errors_of(src), vec!["unknown type 'Shap'"]);
         // Declared further down.
-        let src = "--!strict\nlocal function f(s: Later)\n    return s\nend\nenum Later { A }\nreturn f";
+        let src =
+            "--!strict\nlocal function f(s: Later)\n    return s\nend\nenum Later { A }\nreturn f";
         assert_eq!(errors_of(src), Vec::<String>::new());
     }
 
@@ -259,12 +260,16 @@ return area(a), area(c), d, e, f, g, i, area(Shape.Empty)
         let errs = errors_of("enum E { A }\nenum E { B }\nreturn E");
         assert!(errs.iter().any(|e| e.contains("duplicate")), "{errs:?}");
         let errs = errors_of("enum E { A }\ntype E = number\nreturn E");
-        assert!(errs.iter().any(|e| e.contains("duplicate type")), "{errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("duplicate type")),
+            "{errs:?}"
+        );
     }
 
     #[test]
     fn an_inner_enum_is_its_own_type() {
-        let body = "do\n    enum Shape { Only }\n    local s: Shape = Shape.Only\n    return s\nend";
+        let body =
+            "do\n    enum Shape { Only }\n    local s: Shape = Shape.Only\n    return s\nend";
         assert_eq!(errors(body), Vec::<String>::new());
     }
 

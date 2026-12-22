@@ -350,7 +350,9 @@ return p, i, h, e, s, q, f
         let errs = errors(&format!("{HEAD}local q: t.Private = 1\nreturn q"));
         assert_eq!(errs, vec!["unknown type 't.Private'"]);
         // Parameters, returns and nested positions.
-        let src = format!("{HEAD}local function f(a: t.Nope, b: {{ t.Gone }}): t.Lost\n    return a, b\nend\nreturn f");
+        let src = format!(
+            "{HEAD}local function f(a: t.Nope, b: {{ t.Gone }}): t.Lost\n    return a, b\nend\nreturn f"
+        );
         assert_eq!(errors(&src).len(), 3);
     }
 
@@ -361,7 +363,9 @@ return p, i, h, e, s, q, f
         assert!(errs[0].contains("declared as 't.Shape'"), "{errs:?}");
         let errs = errors(&format!("{HEAD}local p: t.Pair = \"x\"\nreturn p"));
         assert_eq!(errs.len(), 1, "{errs:?}");
-        let errs = errors(&format!("{HEAD}local s: t.Shape = t.Pair {{ a = 1, b = 2 }}\nreturn s"));
+        let errs = errors(&format!(
+            "{HEAD}local s: t.Shape = t.Pair {{ a = 1, b = 2 }}\nreturn s"
+        ));
         assert_eq!(errs.len(), 1, "{errs:?}");
         let src = format!("{HEAD}local function f(s: t.Shape)\n    return s\nend\nreturn f(5)");
         assert_eq!(
