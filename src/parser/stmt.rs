@@ -565,7 +565,13 @@ fn build_compound_assign(
                 },
             )
         }
-        _ => return Err("invalid assignment target".to_string()),
+        // Not a target: let `AssignTarget` word the error, which differs for
+        // an optional chain.
+        other => {
+            return Err(AssignTarget::from_expr(other)
+                .err()
+                .unwrap_or_else(|| "invalid assignment target".to_string()));
+        }
     };
     let bin_expr = Expr::Binary {
         id: NodeId::next(),
