@@ -1159,11 +1159,11 @@ mod tests {
 
     #[test]
     fn test_block_style_keeps_comments_strings_and_blank_lines() {
-        let src = "-- if x then end\nlocal s = \"do end { }\" -- while true do\nlocal l = [[\nif a then\nend\n]]\n\nif s == nil then -- check\n    print(`end ${s} {`)\nend -- done\n";
+        let src = "-- if x then end\nlocal s = \"do end { }\" -- while true do\nlocal l = [[\nif a then\nend\n]]\n\nif s == nil then -- check\n    print(`end then {s} do`)\nend -- done\n";
         let braced = format_source_styled(src, BlockStyle::Braces).unwrap();
         assert_eq!(
             braced,
-            "-- if x then end\nlocal s = \"do end { }\" -- while true do\nlocal l = [[\nif a then\nend\n]]\n\nif s == nil { -- check\n    print(`end ${s} {`)\n} -- done\n"
+            "-- if x then end\nlocal s = \"do end { }\" -- while true do\nlocal l = [[\nif a then\nend\n]]\n\nif s == nil { -- check\n    print(`end then {s} do`)\n} -- done\n"
         );
         assert_eq!(
             format_source_styled(&braced, BlockStyle::ThenEnd).unwrap(),
