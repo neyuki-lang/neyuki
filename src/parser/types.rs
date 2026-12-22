@@ -6,13 +6,13 @@ use crate::ast::ty::TypeExpr;
 pub struct TypeParserEngine;
 
 impl TypeParserEngine {
-    /// Reads raw string type annotation tokens until the next statement delimiter.
     /// The type of a struct field, laid out as it is usually written
     /// (`string?`, `{ x: number }`).
     pub fn read_field_type(parser: &mut Parser) -> String {
-        pretty_type_tokens(&TypeParserEngine::read_type_tokens(parser, false))
+        pretty_type_tokens(&Self::read_type_tokens(parser, false))
     }
 
+    /// Reads raw string type annotation tokens until the next statement delimiter.
     pub fn read_type_annotation(parser: &mut Parser) -> String {
         join_type_tokens(&Self::read_type_tokens(parser, false))
     }
@@ -167,6 +167,10 @@ fn pretty_type_tokens(parts: &[String]) -> String {
 
 pub fn read_type_annotation(parser: &mut Parser) -> String {
     TypeParserEngine::read_type_annotation(parser)
+}
+
+pub fn read_field_type(parser: &mut Parser) -> String {
+    TypeParserEngine::read_field_type(parser)
 }
 
 pub fn read_alias_type(parser: &mut Parser) -> String {
