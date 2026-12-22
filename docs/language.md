@@ -263,10 +263,10 @@ print(area(Shape.Rect(2, 3))) --> 6
 
 `neyuki run`, `neyuki lint` and the language server check the cases of every `match`.
 
-A `match` that names a variant of an enum but not all of them, and has no `default` (or `case _`), is an error, `E0006`, so the script does not run:
+A `match` that names a variant of an enum but not all of them, and has no `default` (or `case _`), is an error, `E0008`, so the script does not run:
 
 ```text
-error[E0006]: non-exhaustive match: 'Shape.Empty' not covered
+error[E0008]: non-exhaustive match: 'Shape.Empty' not covered
 ```
 
 Add the missing cases, or a `default:` for everything else. `@allow(non_exhaustive)` does not silence this error; `default` is the way out. When the match is meant to ignore the other variants, say so with `default:` and an empty body.

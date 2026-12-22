@@ -134,7 +134,7 @@ impl<'a> SemanticAnalyzer<'a> {
         let message = format!("non-exhaustive match: {} not covered", listed);
         let mut diag = if is_enum {
             Diagnostic::error(message)
-                .with_code(ErrorCode::E0006)
+                .with_code(ErrorCode::E0008)
                 .with_label(
                     self.diagnostic_span(decl.span),
                     "raises an error for the values not covered",
@@ -380,7 +380,7 @@ mod tests {
     }
 
     fn missing(cases: &str) -> Option<String> {
-        let mut diags = lint_match(ErrorCode::E0006, SHAPE, cases);
+        let mut diags = lint_match(ErrorCode::E0008, SHAPE, cases);
         diags.extend(lint_match(ErrorCode::W0009, SHAPE, cases));
         assert!(diags.len() <= 1, "{diags:?}");
         diags.pop().map(|d| d.message)
@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn long_lists_of_variants_are_cut() {
         let diags = lint_match(
-            ErrorCode::E0006,
+            ErrorCode::E0008,
             "enum E { A, B, C, D, F, G, H }\n",
             "case E.A:",
         );
@@ -429,7 +429,7 @@ mod tests {
             "case Shape.Circle(1 + 1):",
             "case Shape.Circle(true):",
         ] {
-            let diags = lint_match(ErrorCode::E0006, SHAPE, &format!("{case}{rest}"));
+            let diags = lint_match(ErrorCode::E0008, SHAPE, &format!("{case}{rest}"));
             assert_eq!(diags.len(), 1, "{case}");
             assert!(diags[0].message.contains("'Shape.Circle(r)'"), "{case}");
             assert_eq!(diags[0].notes.len(), 1, "{case}");
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_missing_variant_is_an_error_that_allow_does_not_silence() {
-        let diags = lint_match(ErrorCode::E0006, SHAPE, "case Shape.Empty:");
+        let diags = lint_match(ErrorCode::E0008, SHAPE, "case Shape.Empty:");
         assert_eq!(diags.len(), 1);
         assert_eq!(
             diags[0].severity,
@@ -461,7 +461,7 @@ mod tests {
         );
         let diags = lint_source(&source);
         assert!(
-            diags.iter().any(|d| d.code == Some(ErrorCode::E0006)),
+            diags.iter().any(|d| d.code == Some(ErrorCode::E0008)),
             "{diags:?}"
         );
     }
@@ -502,10 +502,10 @@ mod tests {
             None
         );
         let two = format!("{SHAPE}enum Ring {{ Circle(r), Gap }}\n");
-        assert!(lint_match(ErrorCode::E0006, &two, "case Circle(_):").is_empty());
+        assert!(lint_match(ErrorCode::E0008, &two, "case Circle(_):").is_empty());
         assert_eq!(
             lint_match(
-                ErrorCode::E0006,
+                ErrorCode::E0008,
                 &two,
                 "case Circle(_):\ncase Gap():\ncase Gap():"
             )
@@ -521,7 +521,7 @@ mod tests {
         );
         let diags = lint_source(&source);
         assert!(
-            !diags.iter().any(|d| d.code == Some(ErrorCode::E0006)),
+            !diags.iter().any(|d| d.code == Some(ErrorCode::E0008)),
             "{diags:?}"
         );
     }
@@ -595,7 +595,7 @@ mod tests {
             .collect();
         assert_eq!(
             spans,
-            [(ErrorCode::E0006, 3, 1, 8), (ErrorCode::W0004, 5, 5, 13)]
+            [(ErrorCode::E0008, 3, 1, 8), (ErrorCode::W0004, 5, 5, 13)]
         );
     }
 
@@ -603,7 +603,7 @@ mod tests {
     fn allow_silences_the_unreachable_check_but_not_the_missing_variants() {
         let source = "enum E { A, B }\nlocal e = E.A\n@allow(non_exhaustive, unreachable)\nmatch e {\ncase E.A:\ncase E.A:\n}";
         let codes: Vec<_> = lint_source(source).iter().map(|d| d.code).collect();
-        assert_eq!(codes, [Some(ErrorCode::E0006)]);
+        assert_eq!(codes, [Some(ErrorCode::E0008)]);
     }
 
     #[test]
