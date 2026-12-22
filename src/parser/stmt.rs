@@ -1,8 +1,8 @@
 //! Statement parsing.
 
 use super::action_helper::ActionHelper;
-use super::expr::{parse_expr, parse_header_expr};
 use super::case_pattern::parse_pattern_test;
+use super::expr::{parse_expr, parse_header_expr};
 use super::types::{read_alias_type, read_field_type, read_type_annotation};
 use super::{BlockMark, Parser};
 use crate::ast::*;

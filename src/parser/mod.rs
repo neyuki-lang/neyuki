@@ -1,9 +1,9 @@
 //! The parser.
 
 pub mod action_helper;
+mod case_pattern;
 pub mod error;
 pub mod expr;
-mod case_pattern;
 pub mod readline;
 pub mod stmt;
 pub mod tokenizer;
