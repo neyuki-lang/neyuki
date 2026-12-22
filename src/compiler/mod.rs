@@ -279,25 +279,21 @@ fn check(
     let diags = match (spans, attributes, matches) {
         // The match checks only warn, which a run drops; `matches` is for
         // what `enum` and `struct` declared.
-        (Some(spans), Some(attrs), Some(matches)) => {
-            crate::sema::analyze_for_lint(
-                statements,
-                source,
-                spans,
-                attrs,
-                matches,
-                is_strict(source, chunk),
-            )
-        }
-        (Some(spans), Some(attrs), None) => {
-            crate::sema::analyze_with_spans_and_attrs(
-                statements,
-                source,
-                spans,
-                attrs,
-                is_strict(source, chunk),
-            )
-        }
+        (Some(spans), Some(attrs), Some(matches)) => crate::sema::analyze_for_lint(
+            statements,
+            source,
+            spans,
+            attrs,
+            matches,
+            is_strict(source, chunk),
+        ),
+        (Some(spans), Some(attrs), None) => crate::sema::analyze_with_spans_and_attrs(
+            statements,
+            source,
+            spans,
+            attrs,
+            is_strict(source, chunk),
+        ),
         (Some(spans), None, _) => crate::sema::analyze_with_spans(statements, source, spans),
         _ => crate::sema::analyze(statements, source),
     };

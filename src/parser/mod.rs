@@ -1308,7 +1308,6 @@ end";
             );
         }
     }
-    }
 
     #[test]
     fn struct_declaration_lowers_to_a_local_and_records_its_fields() {
