@@ -63,8 +63,11 @@ enum Step {
 /// the name is written.
 type Binding = (String, Expr, Span);
 
+/// What a pattern lowers to. `cond` is `None` when every value fits, which
+/// takes no expression: the self-hosted compiler numbers its nodes like this
+/// one, so the lowering must not create more than it always did.
 struct Lowered {
-    cond: Expr,
+    cond: Option<Expr>,
     binds: Vec<Binding>,
 }
 
@@ -94,6 +97,7 @@ pub(super) fn parse_pattern_test(
             }
         })
         .collect();
+    let cond = cond.unwrap_or_else(|| Expr::bool(true));
     Ok((cond, stmts, to_pattern(&pat)))
 }
 
@@ -402,24 +406,11 @@ fn binary(left: Expr, op: BinOp, right: Expr) -> Expr {
     }
 }
 
-fn is_true(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Literal {
-            value: Literal::Bool(true),
-            ..
-        }
-    )
-}
-
-/// `left and right`, without the operands that are plain `true`.
-fn and(left: Expr, right: Expr) -> Expr {
-    if is_true(&left) {
-        right
-    } else if is_true(&right) {
-        left
-    } else {
-        binary(left, BinOp::And, right)
+/// `left and right`, where a side that fits every value is left out.
+fn and_then(left: Option<Expr>, right: Option<Expr>) -> Option<Expr> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(binary(left, BinOp::And, right)),
+        (left, right) => left.or(right),
     }
 }
 
@@ -434,22 +425,26 @@ fn type_is(value: Expr, name: &str) -> Expr {
 
 fn lower(parser: &mut Parser, pat: &Pat, root: &str, path: &[Step]) -> Lowered {
     let plain = |cond: Expr| Lowered {
-        cond,
+        cond: Some(cond),
         binds: Vec::new(),
     };
     match pat {
-        Pat::Any => plain(Expr::bool(true)),
+        Pat::Any => Lowered {
+            cond: None,
+            binds: Vec::new(),
+        },
         Pat::Bind(name, span) => Lowered {
-            cond: Expr::bool(true),
+            cond: None,
             binds: vec![(name.clone(), subject(root, path), *span)],
         },
         Pat::Lit(value, _) => plain(binary(subject(root, path), BinOp::Eq, value.clone())),
         Pat::Range { lo, hi, .. } => {
             let above = binary(subject(root, path), BinOp::Ge, lo.clone());
             let below = binary(subject(root, path), BinOp::Le, hi.clone());
-            plain(and(
+            plain(binary(
                 type_is(subject(root, path), "number"),
-                and(above, below),
+                BinOp::And,
+                binary(above, BinOp::And, below),
             ))
         }
         Pat::Variant {
@@ -484,14 +479,14 @@ fn lower(parser: &mut Parser, pat: &Pat, root: &str, path: &[Step]) -> Lowered {
                 id: NodeId::next(),
             };
             let mut out = Lowered {
-                cond: is_instance,
+                cond: Some(is_instance),
                 binds: Vec::new(),
             };
             for (name, sub) in fields {
                 let mut inner = path.to_vec();
                 inner.push(Step::Field(name.clone()));
                 let lowered = lower(parser, sub, root, &inner);
-                out.cond = and(out.cond, lowered.cond);
+                out.cond = and_then(out.cond.take(), lowered.cond);
                 out.binds.extend(lowered.binds);
             }
             out
@@ -529,23 +524,23 @@ fn lower_variant(
             id: NodeId::next(),
         };
         return Lowered {
-            cond: binary(
+            cond: Some(binary(
                 cond,
                 BinOp::Or,
                 binary(subject(root, path), BinOp::Eq, direct),
-            ),
+            )),
             binds: Vec::new(),
         };
     };
     let mut out = Lowered {
-        cond,
+        cond: Some(cond),
         binds: Vec::new(),
     };
     for (i, arg) in args.iter().enumerate() {
         let mut inner = path.to_vec();
         inner.push(Step::Index(i as i64 + 1));
         let lowered = lower(parser, arg, root, &inner);
-        out.cond = and(out.cond, lowered.cond);
+        out.cond = and_then(out.cond.take(), lowered.cond);
         out.binds.extend(lowered.binds);
     }
     out
@@ -559,9 +554,16 @@ fn lower_or(parser: &mut Parser, alts: &[Pat], root: &str, path: &[Step]) -> Low
         .iter()
         .map(|alt| lower(parser, alt, root, path))
         .collect();
-    let mut conds = lowered.iter().map(|alt| alt.cond.clone());
-    let first = conds.next().unwrap_or_else(|| Expr::bool(false));
-    let cond = conds.fold(first, |left, right| binary(left, BinOp::Or, right));
+    // One alternative that fits every value makes the whole pattern do so.
+    let cond = lowered
+        .iter()
+        .map(|alt| alt.cond.clone())
+        .collect::<Option<Vec<Expr>>>()
+        .and_then(|conds| {
+            conds
+                .into_iter()
+                .reduce(|left, right| binary(left, BinOp::Or, right))
+        });
 
     let names: Vec<(String, Span)> = lowered[0]
         .binds
@@ -578,7 +580,9 @@ fn lower_or(parser: &mut Parser, alts: &[Pat], root: &str, path: &[Step]) -> Low
                 .position(|(n, _, _)| *n == name)
                 .map(|i| done.binds.swap_remove(i).1)
                 .unwrap_or_else(Expr::nil);
-            let alt_cond = lower(parser, alt, root, path).cond;
+            let alt_cond = lower(parser, alt, root, path)
+                .cond
+                .unwrap_or_else(|| Expr::bool(true));
             branches.push((alt_cond, vec![return_one(init)]));
         }
         let last = branches.pop().map(|(_, body)| body).unwrap_or_default();
