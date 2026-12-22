@@ -793,6 +793,7 @@ mod tests {
              for i = 1, 5000 do keep[i] = { i } end\n\
              local steps = 0\n\
              while not collectgarbage(\"step\", 0) do steps = steps + 1 end\n\
+             assert(#keep == 5000) -- keeps `keep` alive during the cycle\n\
              return steps",
         );
         let (stmts, _pool) = parser.parse_program().expect("syntax error");

@@ -126,6 +126,13 @@ local function churn()
 end
 churn()
 collectgarbage("step", 0)
+-- Unoptimized code leaves copies of `x` in registers `churn` used, and the
+-- stack is a root, so overwrite them.
+local function overwrite_registers()
+    local a, b, c, d, e, f, g, h = 1, 2, 3, 4, 5, 6, 7, 8
+    return a + b + c + d + e + f + g + h
+end
+overwrite_registers()
 collectgarbage("collect")
 local left = 0
 for _ in probe do
