@@ -1417,6 +1417,9 @@ mod tests {
             braced,
             "local x = if a then 1 else 2\nlocal y = match x { case 1: 10, default: 0 }\nif x {\n    print(if y then x else y)\n}\n"
         );
-        assert_eq!(format_source_styled(&braced, BlockStyle::ThenEnd).unwrap(), src);
+        assert_eq!(
+            format_source_styled(&braced, BlockStyle::ThenEnd).unwrap(),
+            src
+        );
     }
 }
