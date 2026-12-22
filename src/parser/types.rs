@@ -7,6 +7,12 @@ pub struct TypeParserEngine;
 
 impl TypeParserEngine {
     /// Reads raw string type annotation tokens until the next statement delimiter.
+    /// The type of a struct field, laid out as it is usually written
+    /// (`string?`, `{ x: number }`).
+    pub fn read_field_type(parser: &mut Parser) -> String {
+        pretty_type_tokens(&TypeParserEngine::read_type_tokens(parser, false))
+    }
+
     pub fn read_type_annotation(parser: &mut Parser) -> String {
         join_type_tokens(&Self::read_type_tokens(parser, false))
     }

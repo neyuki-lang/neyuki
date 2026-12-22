@@ -367,7 +367,7 @@ local function lower_struct(parser, name: string, fields: {any}, defaults: {any}
         .. "            if _t == nil then\n"
         .. "                _t = {}\n"
         .. "            end\n"
-        .. "            for _k in pairs(_t) do\n"
+        .. "            for _k, _w in pairs(_t) do\n"
         .. "                if _K[_k] == nil then\n"
         .. "                    error(\"unknown field '\" .. tostring(_k) .. \"' for struct " .. name .. "\")\n"
         .. "                end\n"

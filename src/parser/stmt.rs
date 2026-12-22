@@ -2,7 +2,7 @@
 
 use super::action_helper::ActionHelper;
 use super::expr::{parse_expr, parse_header_expr};
-use super::types::{read_alias_type, read_type_annotation};
+use super::types::{read_alias_type, read_field_type, read_type_annotation};
 use super::{BlockMark, Parser};
 use crate::ast::*;
 
@@ -1269,7 +1269,7 @@ fn parse_struct(parser: &mut Parser, exported: bool, at: usize) -> Result<Stmt, 
             ));
         }
         let ty = if parser.match_symbol(":") {
-            let ty = read_type_annotation(parser);
+            let ty = read_field_type(parser);
             if ty.is_empty() {
                 return Err(format!(
                     "[line {}] expected a type for the field '{}'",
@@ -1405,7 +1405,7 @@ fn lower_struct(name: &str, fields: &[StructField], defaults: Vec<Expr>) -> Resu
             if _t == nil then
                 _t = {{}}
             end
-            for _k in pairs(_t) do
+            for _k, _w in pairs(_t) do
                 if _K[_k] == nil then
                     error(\"unknown field '\" .. tostring(_k) .. \"' for struct {name}\")
                 end
