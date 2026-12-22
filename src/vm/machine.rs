@@ -598,14 +598,15 @@ impl VM {
         let res = self.gc_plan_and_settle(usize::MAX);
         self.prune_co_states();
         self.gc.in_gc = false;
-        res
+        res.map(|_| ())
     }
 
     /// The end of a cycle's scan: works out the garbage, runs the finalizers
     /// (newest first) and stages the sweep, then takes `budget` units of it.
     /// A handler error is recorded and returned once the whole queue ran; its
-    /// table is still collected (run-once guarantee).
-    fn gc_plan_and_settle(&mut self, budget: usize) -> Result<(), String> {
+    /// table is still collected (run-once guarantee). Returns whether the
+    /// sweep finished within the budget, which ends the cycle.
+    fn gc_plan_and_settle(&mut self, budget: usize) -> Result<bool, String> {
         let crate::vm::gc::SweepPlan {
             queue,
             internal,
@@ -615,10 +616,10 @@ impl VM {
         let (settled_cleared, settled_freed, first_err) = self.settle_queue(&queue, &internal);
         self.gc
             .sweep_begin(plain, dropped, settled_cleared, settled_freed);
-        self.gc.sweep_slice(budget);
+        let done = self.gc.sweep_slice(budget);
         match first_err {
             Some(e) => Err(e),
-            None => Ok(()),
+            None => Ok(done),
         }
     }
 
@@ -714,7 +715,7 @@ impl VM {
                     let res = self.gc_plan_and_settle((work / 8).max(1));
                     self.prune_co_states();
                     self.gc.in_gc = false;
-                    res?;
+                    return res;
                 }
                 Ok(false)
             }
