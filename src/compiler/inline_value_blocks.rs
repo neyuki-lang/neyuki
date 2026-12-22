@@ -370,7 +370,13 @@ mod tests {
     fn if_expression_in_a_local_becomes_branches() {
         let stmts = inlined("local a = 1\nlocal v = if a > 0 then a else -a");
         assert!(!calls_closure(&stmts));
-        assert!(matches!(stmts[1], Stmt::Local { initializer: None, .. }));
+        assert!(matches!(
+            stmts[1],
+            Stmt::Local {
+                initializer: None,
+                ..
+            }
+        ));
         assert!(matches!(stmts[2], Stmt::If { .. }));
     }
 
