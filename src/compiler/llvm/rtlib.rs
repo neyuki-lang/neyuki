@@ -38,8 +38,9 @@ pub fn lib_name(triple: &str) -> &'static str {
 }
 
 /// `triple` as releases spell it, which is Rust's way: clang calls the same
-/// targets `x86_64-pc-linux-gnu` or `arm64-apple-darwin25.0.0`. A target
-/// that releases do not cover stays as it is.
+/// targets `x86_64-pc-linux-gnu`, `arm64-apple-darwin25.0.0` or
+/// `x86_64-pc-windows-msvc19.33.0`. A target that releases do not cover
+/// stays as it is.
 pub fn release_triple(triple: &str) -> String {
     let mut parts = triple.split('-');
     let arch = match parts.next() {
@@ -49,13 +50,14 @@ pub fn release_triple(triple: &str) -> String {
     };
     let rest: Vec<&str> = parts.collect();
     let has = |name: &str| rest.contains(&name);
+    let msvc = rest.iter().any(|part| part.starts_with("msvc"));
     let system = if has("linux") && has("gnu") {
         "unknown-linux-gnu"
     } else if has("linux") && has("musl") {
         "unknown-linux-musl"
     } else if (has("windows") && has("gnu")) || has("mingw32") {
         "pc-windows-gnu"
-    } else if has("windows") && (has("msvc") || rest.last() == Some(&"windows")) {
+    } else if has("windows") && (msvc || rest.last() == Some(&"windows")) {
         "pc-windows-msvc"
     } else if rest
         .iter()
@@ -261,6 +263,7 @@ mod tests {
             ("x86_64-w64-windows-gnu", "x86_64-pc-windows-gnu"),
             ("x86_64-w64-mingw32", "x86_64-pc-windows-gnu"),
             ("x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc"),
+            ("x86_64-pc-windows-msvc19.33.0", "x86_64-pc-windows-msvc"),
             ("arm64-apple-darwin25.0.0", "aarch64-apple-darwin"),
             ("x86_64-apple-macosx14.0", "x86_64-apple-darwin"),
             // Not ABI compatible with a released target, so left alone.
