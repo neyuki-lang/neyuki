@@ -4,6 +4,7 @@ pub mod codegen;
 pub mod emit;
 pub mod native;
 pub mod project;
+pub mod rtlib;
 pub mod runtime;
 pub mod summary;
 pub mod target;
