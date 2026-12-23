@@ -51,7 +51,8 @@ pub fn release_triple(triple: &str) -> String {
     let rest: Vec<&str> = parts.collect();
     let has = |name: &str| rest.contains(&name);
     let msvc = rest.iter().any(|part| part.starts_with("msvc"));
-    let system = if has("linux") && has("gnu") {
+    // Some distributions' clang names no environment: `x86_64-suse-linux`.
+    let system = if has("linux") && (has("gnu") || rest.last() == Some(&"linux")) {
         "unknown-linux-gnu"
     } else if has("linux") && has("musl") {
         "unknown-linux-musl"
@@ -258,6 +259,8 @@ mod tests {
         for (given, expected) in [
             ("x86_64-pc-linux-gnu", "x86_64-unknown-linux-gnu"),
             ("x86_64-linux-gnu", "x86_64-unknown-linux-gnu"),
+            ("x86_64-suse-linux", "x86_64-unknown-linux-gnu"),
+            ("x86_64-unknown-linux", "x86_64-unknown-linux-gnu"),
             ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"),
             ("x86_64-alpine-linux-musl", "x86_64-unknown-linux-musl"),
             ("x86_64-w64-windows-gnu", "x86_64-pc-windows-gnu"),
