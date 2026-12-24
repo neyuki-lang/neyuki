@@ -5,7 +5,7 @@ use super::case_pattern::parse_pattern_test;
 use super::expr::{parse_expr, parse_header_expr};
 use super::tokenizer::WordEngine;
 use super::types::{read_alias_type, read_field_type, read_type_annotation};
-use super::{BlockMark, Parser, reserved_word_error};
+use super::{BlockMark, Parser, is_reserved_name, reserved_word_error};
 use crate::ast::*;
 
 pub fn parse_statement(parser: &mut Parser) -> Result<Stmt, String> {
@@ -260,7 +260,8 @@ fn is_match_statement(parser: &Parser) -> bool {
 
 /// Where a `type Name =` or `export type Name =` declaration starts: whether
 /// it is exported and how many tokens come before `type`. `type` and `export`
-/// stay ordinary names everywhere else (`type(x)`, `export = 1`).
+/// stay ordinary names everywhere else (`type(x)`, `local type = 1`);
+/// `export` is reserved for future use as a variable name, though.
 fn type_decl_start(parser: &Parser) -> Option<(bool, usize)> {
     let tok = |i: usize| parser.tokens.get(parser.pos + i);
     let is_word = |t: Option<&crate::lexer::Token>, w: &str| {
@@ -333,7 +334,7 @@ pub fn parse_statement_inner(parser: &mut Parser) -> Result<Stmt, String> {
     if is_enum_statement(parser) {
         return parse_enum(parser, false);
     }
-    // `export enum`: `export` stays an ordinary name unless `enum Name`
+    // `export enum`: `export` is no declaration unless `enum Name`
     // follows it.
     if parser.check_word("export") {
         parser.pos += 1;
@@ -732,7 +733,7 @@ fn parse_pattern(parser: &mut Parser) -> Result<(Vec<DestructuredName>, usize), 
         } else {
             // The field's name becomes the local's: a reserved word needs
             // `as` (`{ end as finish }`).
-            if field != "type" && WordEngine::is_keyword(&field) {
+            if is_reserved_name(WordEngine::classify_word(&field), &field) {
                 return Err(reserved_word_error(parser.peek().line, &field));
             }
             (field.clone(), field_at)
@@ -915,7 +916,7 @@ pub fn parse_function(
     parser.expect_keyword("function")?;
 
     let name = if parser.peek().kind == "name" {
-        let mut name = parser.expect_name()?;
+        let mut name = parser.expect_binding_name()?;
         while parser.match_symbol(".") {
             name.push('.');
             name.push_str(&parser.expect_name()?);
@@ -926,14 +927,15 @@ pub fn parse_function(
     };
 
     // `function T:m(...)` is `function T.m(self, ...)`. A `:` here is a
-    // method only when a name and `(` follow; otherwise it starts the
-    // return type of a function written without parentheses.
+    // method only when a name (a keyword too: `function T:end()`) and `(`
+    // follow; otherwise it starts the return type of a function written
+    // without parentheses.
     let is_method = name.is_some()
         && parser.check_symbol(":")
         && parser
             .tokens
             .get(parser.pos + 1)
-            .is_some_and(|t| t.kind == "name")
+            .is_some_and(|t| t.kind == "name" || t.kind == "keyword")
         && parser
             .tokens
             .get(parser.pos + 2)
@@ -1396,7 +1398,7 @@ pub fn match_compound_assignment(parser: &mut Parser) -> Option<String> {
 
 /// Where a `struct Name {` or `export struct Name {` declaration starts:
 /// whether it is exported and how many tokens come before `struct`. Like
-/// `type`, `struct` and `export` stay ordinary names everywhere else
+/// `type`, `struct` stays an ordinary name everywhere else
 /// (`local struct = 1`), since a name followed by another name and `{` is
 /// never an expression.
 fn struct_decl_start(parser: &Parser) -> Option<(bool, usize)> {
@@ -1439,6 +1441,12 @@ fn parse_struct(parser: &mut Parser, exported: bool, at: usize) -> Result<Stmt, 
     }
     parser.pos += at;
     parser.expect_word("struct")?;
+    if is_reserved_name(parser.peek().kind, &parser.peek().value) {
+        return Err(reserved_word_error(
+            parser.peek().line,
+            &parser.peek().value,
+        ));
+    }
     let name_tok = parser.advance_token();
     let token_span = |tok: &crate::lexer::Token| {
         Span::new(
@@ -1719,7 +1727,7 @@ end
 
 pub fn parse_enum(parser: &mut Parser, exported: bool) -> Result<Stmt, String> {
     parser.expect_word("enum")?;
-    let enum_name = parser.expect_name()?;
+    let enum_name = parser.expect_binding_name()?;
     let mut table_entries = Vec::new();
     let mut variants = Vec::new();
     // `enum E { A, B }` closes with `}`, `enum E A B end` with `end`.
