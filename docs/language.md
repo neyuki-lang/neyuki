@@ -158,6 +158,8 @@ The directives are `importall`, `strict` and `nonstrict`. An unknown directive i
 
 `type` and `export` are only keywords at the start of a declaration, `type <Name> =` or `export type <Name> =`. Everywhere else they are ordinary names: `type(x)` is still the builtin, and `local type = 1`, `export = 1` and `export.foo()` mean what they always did.
 
+The other keywords (`and`, `break`, `const`, `continue`, `defer`, `do`, `else`, `elseif`, `end`, `false`, `for`, `function`, `global`, `if`, `in`, `local`, `nil`, `not`, `or`, `repeat`, `return`, `then`, `true`, `until`, `while`) are reserved: they cannot name a variable, parameter or loop variable, and `local end = 1` or `print(end)` is a syntax error saying so. They may still be field and key names: `t.end`, `{ end = 1 }`, `function t.end() ... end`, and `local { end as finish } = t` in a destructuring pattern, which needs the `as` because the field's name would otherwise become the local's.
+
 ## Values
 
 - `nil`: the absence of a value. Reading a missing variable field gives `nil`.

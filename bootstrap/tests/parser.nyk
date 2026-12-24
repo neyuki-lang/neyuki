@@ -241,6 +241,27 @@ end
         parse_err("for i in do end")
     end)
 
+    it("rejects reserved words as names", function()
+        for _, src in ipairs({
+            "local end = 1",
+            "local a, while = 1, 2",
+            "print(end)",
+            "local x = and",
+            "function f(do) end",
+            "for in = 1, 2 do end",
+            "for k, then in pairs({}) do end",
+            "local { end } = t",
+            "local { a as for } = t",
+            "local nil = 1",
+        }) do
+            expect(parse_err(src):find("is a reserved word", 1, true) != nil):toBe(true)
+        end
+        parse("local t = { end = 1 }\nprint(t.end, t[\"end\"])")
+        parse("local { end as finish } = { [\"end\"] = 1 }")
+        parse("local t = {}\nfunction t.end() end\nt.end()")
+        parse("print(type(1))\nlocal type = 2\nprint(type)")
+    end)
+
     it("produces real spans", function()
         local program, pool = parse("local x = 42")
         local span = pool:get_or_dummy(program[1].id)

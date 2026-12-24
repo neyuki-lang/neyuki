@@ -212,6 +212,9 @@ pub fn parse_prefix_inner(parser: &mut Parser) -> Result<Expr, String> {
                     id: NodeId::next(),
                     value: Literal::Nil,
                 },
+                word if token.kind == "keyword" && word != "type" => {
+                    return Err(super::reserved_word_error(token.line, word));
+                }
                 _ => Expr::Variable {
                     id: NodeId::next(),
                     name: token.value,

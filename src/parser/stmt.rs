@@ -3,8 +3,9 @@
 use super::action_helper::ActionHelper;
 use super::case_pattern::parse_pattern_test;
 use super::expr::{parse_expr, parse_header_expr};
+use super::tokenizer::WordEngine;
 use super::types::{read_alias_type, read_field_type, read_type_annotation};
-use super::{BlockMark, Parser};
+use super::{BlockMark, Parser, reserved_word_error};
 use crate::ast::*;
 
 pub fn parse_statement(parser: &mut Parser) -> Result<Stmt, String> {
@@ -620,7 +621,7 @@ pub fn parse_binding(parser: &mut Parser) -> Result<Stmt, String> {
         return parse_destructure(parser, is_const, is_global, start);
     }
 
-    let mut name = parser.expect_name()?;
+    let mut name = parser.expect_binding_name()?;
     while parser.match_symbol(".") {
         name.push('.');
         name.push_str(&parser.expect_name()?);
@@ -653,7 +654,7 @@ pub fn parse_binding(parser: &mut Parser) -> Result<Stmt, String> {
     if parser.check_symbol(",") {
         let mut names = vec![name];
         while parser.match_symbol(",") {
-            names.push(parser.expect_name()?);
+            names.push(parser.expect_binding_name()?);
         }
         let mut initializers = Vec::new();
         if parser.match_symbol("=") {
@@ -727,8 +728,13 @@ fn parse_pattern(parser: &mut Parser) -> Result<(Vec<DestructuredName>, usize), 
         let (name, at) = if renamed {
             parser.pos += 1;
             let at = parser.current_loc();
-            (parser.expect_name()?, at)
+            (parser.expect_binding_name()?, at)
         } else {
+            // The field's name becomes the local's: a reserved word needs
+            // `as` (`{ end as finish }`).
+            if field != "type" && WordEngine::is_keyword(&field) {
+                return Err(reserved_word_error(parser.peek().line, &field));
+            }
             (field.clone(), field_at)
         };
         if names.iter().any(|n| n.name == name) {
@@ -1104,7 +1110,7 @@ pub fn parse_for(parser: &mut Parser) -> Result<Stmt, String> {
     if parser.check_symbol("{") {
         return parse_generic_for(parser, None);
     }
-    let first_name = parser.expect_name()?;
+    let first_name = parser.expect_binding_name()?;
     if parser.match_symbol("=") {
         let start = parse_expr(parser)?;
         parse_numeric_for(parser, first_name, start)
@@ -1156,7 +1162,7 @@ fn parse_generic_for(parser: &mut Parser, first_name: Option<String>) -> Result<
                 ));
                 hidden
             }
-            None => parser.expect_name()?,
+            None => parser.expect_binding_name()?,
         };
         vars.push(var);
         if !parser.match_symbol(",") {
@@ -1273,7 +1279,7 @@ fn parse_params(parser: &mut Parser, prologue: &mut Vec<Stmt>) -> Result<Vec<Par
             parser.expect_symbol(")")?;
             break;
         }
-        let name = parser.expect_name()?;
+        let name = parser.expect_binding_name()?;
         let type_name = if parser.match_symbol(":") {
             Some(read_type_annotation(parser))
         } else {

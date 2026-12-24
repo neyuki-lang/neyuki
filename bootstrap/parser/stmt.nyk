@@ -8,6 +8,8 @@
 
 local ActionHelper = require("parser/action_helper")
 local CasePattern = require("parser/case_pattern")
+local Words = require("parser/tokenizer/words")
+local reserved_word_error = require("parser/error").reserved_word_error
 local ExprP = require("parser/expr")
 local Types = require("parser/types")
 local NodeId = require("ast/node_id")
@@ -692,7 +694,11 @@ local function parse_pattern(parser)
         if renamed then
             parser.pos += 1
             at = parser:current_loc()
-            name = parser:expect_name()
+            name = parser:expect_binding_name()
+        elseif field != "type" and Words.is_keyword(field) then
+            -- The field's name becomes the local's: a reserved word needs
+            -- `as` (`{ end as finish }`).
+            parser:fail(reserved_word_error(parser:peek().line, field))
         end
         for _, seen in ipairs(names) do
             if seen.name == name then
@@ -791,7 +797,7 @@ local function parse_binding(parser)
         return parse_destructure(parser, is_const, is_global, start)
     end
 
-    local name = parser:expect_name()
+    local name = parser:expect_binding_name()
     local fields = {}
     while parser:match_symbol(".") do
         table.insert(fields, parser:expect_name())
@@ -809,7 +815,7 @@ local function parse_binding(parser)
     if parser:check_symbol(",") then
         local names = { name }
         while parser:match_symbol(",") do
-            table.insert(names, parser:expect_name())
+            table.insert(names, parser:expect_binding_name())
         end
         local initializers = {}
         if parser:match_symbol("=") then
@@ -925,7 +931,7 @@ local function parse_generic_for(parser, first_name: string?)
                     table.insert(prologue, stmt)
                 end
             else
-                var = parser:expect_name()
+                var = parser:expect_binding_name()
             end
         end
         table.insert(vars, var)
@@ -947,7 +953,7 @@ local function parse_for(parser)
     if parser:check_symbol("{") then
         return parse_generic_for(parser, nil)
     end
-    local first_name = parser:expect_name()
+    local first_name = parser:expect_binding_name()
     if parser:match_symbol("=") then
         local start = parse_expr(parser)
         return parse_numeric_for(parser, first_name, start)
@@ -1032,7 +1038,7 @@ function StmtP.parse_params(parser, prologue: {any}): {any}
             end
             continue
         end
-        local name = parser:expect_name()
+        local name = parser:expect_binding_name()
         local type_name = nil
         if parser:match_symbol(":") then
             type_name = read_type_annotation(parser)

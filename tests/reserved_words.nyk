@@ -1,0 +1,25 @@
+-- Tests where reserved words may appear. They cannot name a variable,
+-- parameter or loop variable (the parser rejects `local end = 1`), but they
+-- stay usable as field, and key names.
+
+-- 1. Fields and keys
+local t = { ["end"] = 1, ["while"] = 2 }
+t.do = 3
+assert(t.end == 1 and t["end"] == 1, "a keyword field reads like any other")
+assert(t.while == 2, "a keyword field")
+assert(t.do == 3, "assigning a keyword field")
+local u = { then = "x", nil = "y" }
+assert(u.then == "x" and u["nil"] == "y", "keyword keys in a constructor")
+
+-- 2. Destructuring renames a keyword field with `as`
+local { end as finish, do as body = 0 } = { ["end"] = 5 }
+assert(finish == 5 and body == 0, "as binds a keyword field to a name")
+
+-- 3. `type` stays a name for the builtin
+assert(type(1) == "number", "type is the builtin")
+do
+    local type = "shadowed"
+    assert(type == "shadowed", "type can be declared")
+end
+
+print("[pass] reserved_words")

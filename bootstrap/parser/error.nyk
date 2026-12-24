@@ -176,4 +176,9 @@ function ErrorM.from_parser_message(raw: string, tok: _Lexer.Token): ParseError
     return err
 end
 
+-- The error for a reserved word written where a variable name belongs.
+function ErrorM.reserved_word_error(line: number, word: string): string
+    return `[line {line}] '{word}' is a reserved word and cannot be used as a name`
+end
+
 return ErrorM

@@ -6,6 +6,7 @@
 -- requiring `parser/stmt`.
 
 local ActionHelper = require("parser/action_helper")
+local reserved_word_error = require("parser/error").reserved_word_error
 local NodeId = require("ast/node_id")
 local LiteralM = require("ast/literal")
 local ExprM = require("ast/expr")
@@ -213,6 +214,8 @@ local function parse_prefix_inner(parser)
             expr = Expr.Literal(Literal.Bool(false), NodeId.next())
         elseif token.value == "nil" then
             expr = Expr.Literal(Literal.Nil, NodeId.next())
+        elseif kind == "keyword" and token.value != "type" then
+            parser:fail(reserved_word_error(token.line, token.value))
         else
             expr = Expr.Variable(token.value, NodeId.next())
         end

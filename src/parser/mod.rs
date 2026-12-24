@@ -124,6 +124,11 @@ pub struct Parser {
     pub(crate) no_table_call: bool,
 }
 
+/// The error for a reserved word written where a variable name belongs.
+pub(crate) fn reserved_word_error(line: usize, word: &str) -> String {
+    format!("[line {line}] '{word}' is a reserved word and cannot be used as a name")
+}
+
 /// Parses `source` and returns its tokens with the position of every block's
 /// delimiters, for `neyuki fmt`.
 pub fn block_marks(source: &str) -> Result<(Vec<Token>, Vec<BlockMark>), String> {
@@ -604,6 +609,18 @@ impl Parser {
         }
     }
 
+    /// A name that declares or reads a variable: any identifier, but no
+    /// reserved word except `type`, which stays usable for the built-in
+    /// `type` function. Field, method and key names take `expect_name`, so
+    /// `t.end` and `{ end = 1 }` keep working.
+    pub fn expect_binding_name(&mut self) -> Result<String, String> {
+        let token = self.peek();
+        if token.kind == "keyword" && token.value != "type" {
+            return Err(reserved_word_error(token.line, &token.value));
+        }
+        self.expect_name()
+    }
+
     pub fn expect_name(&mut self) -> Result<String, String> {
         let token = self.peek().clone();
         if token.kind == "name" || token.kind == "keyword" {
@@ -980,6 +997,35 @@ mod tests {
 
         let mut p3 = Parser::new("for i in do end");
         assert!(p3.parse_program().is_err());
+    }
+
+    #[test]
+    fn test_reserved_words_are_not_names() {
+        for src in [
+            "local end = 1",
+            "local a, while = 1, 2",
+            "print(end)",
+            "local x = and",
+            "function f(do) end",
+            "for in = 1, 2 do end",
+            "for k, then in pairs({}) do end",
+            "local { end } = t",
+            "local { a as for } = t",
+            "local nil = 1",
+        ] {
+            let err = Parser::new(src).parse_program().unwrap_err();
+            assert!(err.contains("is a reserved word"), "{src}: {err}");
+        }
+        // Fields, methods, keys and renamed destructuring may use them, and
+        // `type` stays a name for the built-in function.
+        for src in [
+            "local t = { end = 1 }\nprint(t.end, t[\"end\"])",
+            "local { end as finish } = { [\"end\"] = 1 }",
+            "local t = {}\nfunction t.end() end\nt.end()",
+            "print(type(1))\nlocal type = 2\nprint(type)",
+        ] {
+            assert!(Parser::new(src).parse_program().is_ok(), "{src}");
+        }
     }
 
     #[test]
