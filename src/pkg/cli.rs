@@ -482,7 +482,7 @@ fn publish_package(dry_run: bool) -> Result<(), String> {
     }
     let name: PackageName = manifest.name.parse()?;
     let registry = registry();
-    let username = if dry_run {
+    let publisher = if dry_run {
         None
     } else {
         Some(registry.whoami()?.0)
@@ -509,7 +509,7 @@ fn publish_package(dry_run: bool) -> Result<(), String> {
     }
     let result = registry
         .publish(&name, &manifest.version, &metadata, &archive)
-        .map_err(|e| with_account(e, username.as_deref()))?;
+        .map_err(|e| name_refused(e, publisher.as_deref()))?;
     println!(
         "Published {}@{}: {}",
         name,
@@ -565,10 +565,10 @@ fn yank(args: &[&str], undo: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds which account was refused to a "permission denied" error, since a
-/// token for the wrong account is the usual cause.
-fn with_account(err: String, username: Option<&str>) -> String {
-    match username {
+/// Adds who was refused to a "permission denied" error, since a token for
+/// the wrong account is the usual cause.
+fn name_refused(err: String, user: Option<&str>) -> String {
+    match user {
         Some(user) if err.starts_with(FORBIDDEN) => {
             format!("{}\nYou are logged in as {}.", err, user)
         }
@@ -576,13 +576,13 @@ fn with_account(err: String, username: Option<&str>) -> String {
     }
 }
 
-/// `with_account`, asking the registry who the token belongs to.
+/// `name_refused`, asking the registry who the token belongs to.
 fn explain(registry: &Registry, err: String) -> String {
     if !err.starts_with(FORBIDDEN) {
         return err;
     }
     let user = registry.whoami().ok().map(|(name, _)| name);
-    with_account(err, user.as_deref())
+    name_refused(err, user.as_deref())
 }
 
 /// This project's package name, for commands that take an optional one.
@@ -689,7 +689,7 @@ fn org(registry: &Registry, args: &[&str], as_owner: bool) -> Result<(), String>
             println!("{}/orgs/{}\n", registry.base(), info.name);
             println!("Members ({}):", info.members.len());
             for member in &info.members {
-                println!("  {}  ({})", member.username, member.role);
+                println!("  {}  ({})", member.name, member.role);
             }
             println!("Packages ({}):", info.packages.len());
             for package in &info.packages {

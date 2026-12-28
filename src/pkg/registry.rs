@@ -50,7 +50,7 @@ pub struct PackageOwners {
 /// A member of an organization and their role (`owner` or `member`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrgMember {
-    pub username: String,
+    pub name: String,
     pub role: String,
 }
 
@@ -459,7 +459,7 @@ impl Registry {
                 list.iter()
                     .filter_map(|m| {
                         Some(OrgMember {
-                            username: m.get("username")?.as_str()?.to_string(),
+                            name: m.get("username")?.as_str()?.to_string(),
                             role: m.get("role")?.as_str()?.to_string(),
                         })
                     })
@@ -592,11 +592,11 @@ mod tests {
             org.members,
             vec![
                 OrgMember {
-                    username: "alice".into(),
+                    name: "alice".into(),
                     role: "owner".into()
                 },
                 OrgMember {
-                    username: "bob".into(),
+                    name: "bob".into(),
                     role: "member".into()
                 },
             ]
