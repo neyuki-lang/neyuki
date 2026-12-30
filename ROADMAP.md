@@ -104,7 +104,7 @@ This document outlines the architectural milestones and engineering trajectory f
 - [x] `@nyk/audio`: WAV, FLAC, Ogg Vorbis, MP3 and AAC playback, tones and raw samples through `rodio`/`cpal`, with per-voice volume, pan, speed, looping, fades, pausing and seeking, loaded or streamed, and output device selection.
 - [ ] Tray icon with a menu whose items arrive as events.
 - [x] Single-instance apps: a second launch signals and focuses the first.
-- [ ] Auto-update support.
+- [x] Auto-update: Ed25519-signed releases from `neyuki update keygen` and `neyuki update manifest`, and `@neyuki/update` to check, download with progress, verify and atomically replace the running app (executables, macOS `.app` bundles and `--no-runtime` `.nykpak` files) and restart it, on the VM and in native builds.
 
 ---
 

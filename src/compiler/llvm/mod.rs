@@ -150,14 +150,16 @@ print(y, v, bump(), va(1))";
             "native_module",
             "init_net",
             "init_http",
+            "init_update",
             "print_val",
             "asset",
+            "app_meta",
             "arith_mm",
             "compare_mm",
             "bigint",
             "finish",
             "gc_init",
-            "abi_6",
+            "abi_7",
         ] {
             assert!(declared.iter().any(|d| d == name), "{} not declared", name);
             assert!(
@@ -167,7 +169,7 @@ print(y, v, bump(), va(1))";
                 name
             );
         }
-        assert_eq!(declared.len(), 40, "{:?}", declared);
+        assert_eq!(declared.len(), 42, "{:?}", declared);
         // The small helpers stay defined, so they still inline.
         for helper in ["mk_int", "truthy", "as_f64", "add", "idiv", "eq", "lt"] {
             assert!(
@@ -196,7 +198,7 @@ print(y, v, bump(), va(1))";
         assert!(nyk_rt.contains(&format!("fn {}()", ABI_SYMBOL)));
         assert_eq!(
             crate::pkg::sha256_hex(EXTERN_DECLS.as_bytes()),
-            "7236a16137649203577bba59a0db1342d8609ba737848769fadd712eeeddfa56",
+            "e477eb7ab21f9584ce231dd0906aafb434257426cab258b8f0ba547a338c344f",
             "the runtime functions changed: raise the number in {} (runtime.rs, \
              nyk_rt's lib.rs and the tests here), then update this checksum",
             ABI_SYMBOL

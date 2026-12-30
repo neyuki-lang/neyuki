@@ -19,8 +19,8 @@ use crate::args::{set_field, table_of};
 use crate::{Func, NATIVES, NativeEntry, NykVal, Table};
 use crate::{
     bitlib, bufferlib, corolib, cryptolib, csvlib, ffilib, fslib, httplib, iolib, jsonlib, mathlib,
-    netlib, oslib, resultlib, single_instance, strlib, tablelib, tasklib, tomllib, utf8lib,
-    yamllib,
+    netlib, oslib, resultlib, single_instance, strlib, tablelib, tasklib, tomllib, updatelib,
+    utf8lib, yamllib,
 };
 
 /// A library function: `"<lib>.<name>"` goes into that library's table.
@@ -366,6 +366,17 @@ static HTTP_NATIVES: &[NativeEntry] = &[
     intrinsic!("__http_parse_multipart", httplib::parse_multipart),
 ];
 
+static UPDATE_NATIVES: &[NativeEntry] = &[
+    intrinsic!("__update_config", updatelib::config),
+    intrinsic!("__update_check", updatelib::check),
+    intrinsic!("__update_download", updatelib::download),
+    intrinsic!("__update_poll", updatelib::poll),
+    intrinsic!("__update_cancel", updatelib::cancel),
+    intrinsic!("__update_install", updatelib::install),
+    intrinsic!("__update_restart", updatelib::restart),
+    intrinsic!("__update_cleanup", updatelib::cleanup),
+];
+
 thread_local! {
     static EXTRA_NATIVES: RefCell<Vec<&'static [NativeEntry]>> = const { RefCell::new(Vec::new()) };
 }
@@ -391,6 +402,13 @@ pub extern "C-unwind" fn __nyk_init_net() {
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn __nyk_init_http() {
     register_natives(HTTP_NATIVES);
+}
+
+/// Registers the `@neyuki/update` natives when the program uses
+/// `@neyuki/update`, which downloads over TLS like `@neyuki/http`.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn __nyk_init_update() {
+    register_natives(UPDATE_NATIVES);
 }
 
 pub(crate) fn extra_entry(mut offset: usize) -> Option<&'static NativeEntry> {

@@ -1,0 +1,134 @@
+-- @neyuki/update without a network: what a script under `neyuki run` is
+-- built with, argument checks, and installing a downloaded file, which only
+-- happens when its size, hash, signature, key and version check out.
+-- Checking and downloading over HTTP are covered by tests/update_runtime.rs,
+-- whose server runs outside the interpreter.
+
+local update = require("@neyuki/update")
+local crypto = require("@neyuki/crypto")
+local fs = require("@neyuki/fs")
+local os = require("@neyuki/os")
+local string = require("@neyuki/string")
+
+local APP = "test.neyuki.update"
+
+local config = update.config()
+assert(config.built == false, "a script under neyuki run is not a built app")
+assert(config.url == nil and config.pubkey == nil, "nothing is built in")
+assert(config.app == nil and config.version == nil, "no identifier or version either")
+assert(type(config.target) == "string" and config.target != "", "the target is known")
+assert(not try(function() config.target = "x" end), "the config is frozen")
+local target = config.target
+
+local keys = crypto.generateKeyPair("ed25519")
+local otherKeys = crypto.generateKeyPair("ed25519")
+
+-- Signs a release as `neyuki update manifest` does.
+local function sign(privateKey, r)
+    local message = "neyuki-update-v1\napp: " .. r.app .. "\nversion: " .. r.version
+        .. "\ntarget: " .. r.target .. "\nsize: " .. tostring(r.size)
+        .. "\nsha256: " .. r.sha256 .. "\nnotes-sha256: " .. crypto.hash(r.notes ?? "") .. "\n"
+    return crypto.sign(message, privateKey)
+end
+
+-- A release of `payload` as `update.check` returns it.
+local function release(payload, extra)
+    local r = {
+        app = APP,
+        version = "1.1.0",
+        current = "1.0.0",
+        target = target,
+        url = "https://example.com/app",
+        size = #payload,
+        sha256 = crypto.hash(payload),
+        notes = "Faster search.",
+        pubkey = keys.publicKey,
+        downgrade = false,
+    }
+    for k, v in pairs(extra ?? {}) do r[k] = v end
+    r.signature = sign(keys.privateKey, r)
+    return r
+end
+
+local function copy(t, extra)
+    local out = {}
+    for k, v in pairs(t) do out[k] = v end
+    for k, v in pairs(extra) do out[k] = v end
+    return out
+end
+
+-- `fn(...)` raises an error that mentions `needle`.
+local function expectFails(needle, what, fn, ...)
+    local ok, err = try(fn, ...)
+    assert(not ok, what .. " should fail")
+    assert(string.find(tostring(err), needle, 1, true) != nil, what .. ": unexpected error " .. tostring(err))
+end
+
+local dir = fs.join(os.getenv("TMPDIR") ?? os.getenv("TEMP") ?? "/tmp", "neyuki-update-test-" .. tostring(os.time()) .. "-" .. tostring(math.random(1, 1000000)))
+fs.mkdir(dir, true)
+local exe = fs.join(dir, "app")
+local staged = fs.join(dir, "staged")
+local payload = string.rep("new version of the app\n", 1000)
+local good = release(payload)
+fs.write(exe, "old version")
+fs.write(staged, payload)
+
+-- A file changed after it was downloaded is refused.
+fs.write(staged, string.rep("evil version of the app\n", 958))
+expectFails("no longer matches", "installing a changed file", update.install, good, staged, { exe = exe })
+fs.write(staged, payload)
+-- A release that claims another version or size than the one signed, one
+-- signed by another key, or checked with another key, does not verify.
+expectFails("does not verify", "a relabelled version", update.install, copy(good, { version = "1.2.0" }), staged, { exe = exe })
+expectFails("does not verify", "a relabelled hash", update.install, copy(good, { sha256 = crypto.hash("other") }), staged, { exe = exe })
+local byOther = copy(good, {})
+byOther.signature = sign(otherKeys.privateKey, good)
+expectFails("does not verify", "a signature by another key", update.install, byOther, staged, { exe = exe })
+expectFails("does not verify", "verifying with another key", update.install, copy(good, { pubkey = otherKeys.publicKey }), staged, { exe = exe })
+-- The same or an older version is refused unless `check` said downgrade.
+expectFails("not newer", "reinstalling the running version", update.install, copy(good, { current = "1.1.0" }), staged, { exe = exe })
+expectFails("not newer", "an older release as an upgrade", update.install, copy(good, { current = "2.0.0" }), staged, { exe = exe })
+assert(fs.read(exe) == "old version", "a refused install leaves the app alone")
+
+-- Neither is one that does not say what it updates.
+local unversioned = copy(good, {})
+unversioned.current = nil
+expectFails("release.current must be provided", "a release without the running version", update.install, unversioned, staged, { exe = exe })
+expectFails("cannot replace", "an app that is not there", update.install, good, staged, { exe = fs.join(dir, "missing") })
+assert(not fs.exists(fs.join(dir, "missing")), "and none is made")
+
+-- A good update replaces the app, and nothing is left beside it.
+local replaced = update.install(good, staged, { exe = exe })
+assert(replaced == exe, "install returns what it replaced")
+assert(fs.read(exe) == payload, "the app is replaced with the update")
+local names = fs.list(dir)
+table.sort(names)
+assert(#names == 2 and names[1] == "app" and names[2] == "staged", "no leftovers: " .. table.concat(names, ", "))
+
+-- An allowed downgrade installs.
+local older = release("version 0.9", { version = "0.9.0", downgrade = true })
+fs.write(staged, "version 0.9")
+assert(update.install(older, staged, { exe = exe }) == exe, "an allowed downgrade installs")
+assert(fs.read(exe) == "version 0.9", "the downgrade was installed")
+
+-- Arguments are checked before anything goes over the network.
+local options = { url = "https://127.0.0.1:1/latest.json", pubkey = keys.publicKey, app = APP, version = "1.0.0" }
+expectFails("https://", "plain http", update.check, copy(options, { url = "http://example.com/latest.json" }))
+expectFails("pass options.url", "no url", update.check, { pubkey = keys.publicKey, app = APP, version = "1.0.0" })
+expectFails("pass options.pubkey", "no key", update.check, { url = options.url })
+expectFails("public key", "a bad key", update.check, copy(options, { pubkey = "not a key" }))
+expectFails("not a version", "a bad version", update.check, copy(options, { version = "one" }))
+expectFails("timeout", "a negative timeout", update.check, copy(options, { timeout = -1 }))
+expectFails("allowDowngrade must be a boolean", "a bad allowDowngrade", update.check, copy(options, { allowDowngrade = "yes" }))
+expectFails("options must be a table", "options of the wrong type", update.check, 5)
+expectFails("https://", "downloading over plain http", update.download, copy(good, { url = "http://example.com/app" }))
+expectFails("release must be a table", "a release that is not one", update.download, "1.1.0")
+expectFails("not newer", "downloading an older release as an upgrade", update.download, copy(good, { current = "2.0.0" }))
+expectFails("pass options.exe", "install with no app to replace", update.install, good, staged)
+expectFails("path must be", "install without a path", update.install, good)
+expectFails("pass options.exe", "restart with no app to restart", update.restart)
+expectFails("args[1] must be a string", "bad restart args", update.restart, { exe = exe, args = { 1 } })
+
+fs.remove(dir, true)
+
+print("[pass] update")

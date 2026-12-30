@@ -18,6 +18,8 @@ pub mod bundle;
 pub mod icon;
 pub mod target;
 pub mod unpack;
+pub mod update_cli;
+pub mod updater;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};

@@ -118,7 +118,7 @@ const ERROR_MESSAGES: &[(&str, &str)] = &[
 /// Raise the number, here and in `crates/nyk_rt/src/lib.rs`, with every change
 /// that makes the two sides incompatible: a runtime function added, removed
 /// or changed, but also another value, closure or return area layout.
-pub const ABI_SYMBOL: &str = "__nyk_abi_6";
+pub const ABI_SYMBOL: &str = "__nyk_abi_7";
 
 /// The runtime functions, as an external runtime must provide them (see the
 /// ABI notes above). [`BUILTIN_RUNTIME`] defines the same signatures.
@@ -151,8 +151,10 @@ declare void @__nyk_module_path(ptr, i32, ptr)
 declare void @__nyk_native_module(ptr, ptr, ptr, ptr, i64)
 declare void @__nyk_init_net()
 declare void @__nyk_init_http()
+declare void @__nyk_init_update()
 declare void @__nyk_print_val(i8 zeroext, i64)
 declare void @__nyk_asset(ptr, ptr, i64)
+declare void @__nyk_app_meta(ptr, ptr)
 declare void @__nyk_arith_mm(ptr, i32, i8 zeroext, i64, i8 zeroext, i64)
 declare i32 @__nyk_compare_mm(i32, i8 zeroext, i64, i8 zeroext, i64)
 declare void @__nyk_bigint(ptr, ptr, ptr)
@@ -162,7 +164,7 @@ declare void @__nyk_defer_block()
 declare void @__nyk_defer(i32, ptr, i32, ptr)
 declare void @__nyk_defer_hold(i32, i32, ptr, i32, ptr)
 declare i32 @__nyk_run_defers()
-declare void @__nyk_abi_6()
+declare void @__nyk_abi_7()
 
 "#;
 
@@ -506,6 +508,10 @@ define internal void @__nyk_init_http() {
   ret void
 }
 
+define internal void @__nyk_init_update() {
+  ret void
+}
+
 ; Integer literals are 64-bit here, so the generated code has none for this.
 define internal void @__nyk_bigint(ptr %out, ptr %cache, ptr %digits) {
   store %NykVal zeroinitializer, ptr %out
@@ -523,6 +529,11 @@ define internal void @__nyk_print_val(i8 zeroext %tag, i64 %raw) {
 
 ; Embedded assets are read by libnyk_rt only (`fs.read` and friends).
 define internal void @__nyk_asset(ptr %name, ptr %data, i64 %len) {
+  ret void
+}
+
+; So is the app metadata (`@neyuki/update`).
+define internal void @__nyk_app_meta(ptr %key, ptr %value) {
   ret void
 }
 
@@ -672,7 +683,7 @@ define internal void @__nyk_finish() {
   ret void
 }
 
-define internal void @__nyk_abi_6() {
+define internal void @__nyk_abi_7() {
   ret void
 }
 

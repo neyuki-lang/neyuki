@@ -1318,6 +1318,7 @@ dependencies = [
  "pkcs8",
  "rand 0.10.5",
  "rsa",
+ "rustix",
  "saphyr-parser",
  "schannel",
  "serde_json",

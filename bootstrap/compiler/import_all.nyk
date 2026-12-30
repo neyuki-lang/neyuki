@@ -10,7 +10,8 @@ local ImportAllM = {}
 -- `BUNDLED_LIBRARIES` in `src/vm/libs/mod.rs`: every file in `lib/`, sorted.
 -- `tests/bootstrap.rs` fails when this list falls behind.
 local BUNDLED = {
-    "crypto", "csv", "ffi", "fs", "http", "io", "log", "net", "profile", "test", "toml", "yaml",
+    "crypto", "csv", "ffi", "fs", "http", "io", "log", "net", "profile", "test", "toml", "update",
+    "yaml",
 }
 
 local IS_BUNDLED = {}

@@ -98,36 +98,56 @@ pub fn emit_llvm_modules(
     opt_level: OptLevel,
     options: &LlvmOptions,
 ) -> String {
-    emit_llvm_program(units, &[], &[], opt_level, options)
+    emit_llvm_program(units, &[], &[], &[], opt_level, options)
 }
 
-/// Which optional TLS-backed bundled modules (`@neyuki/net`, `@neyuki/http`)
-/// a set of compiled module units includes. Both IR emission (which calls
-/// `__nyk_init_net` / `__nyk_init_http`) and native linking (which adds
-/// platform TLS libraries) share this check so they cannot drift apart.
-pub(crate) fn tls_modules(units: &[ModuleUnit]) -> (bool, bool) {
-    let mut net = false;
-    let mut http = false;
+/// Which optional TLS-backed bundled modules a set of compiled module units
+/// includes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TlsModules {
+    /// `@neyuki/net`: `main` calls `__nyk_init_net`.
+    pub net: bool,
+    /// `@neyuki/http`: `main` calls `__nyk_init_http`.
+    pub http: bool,
+    /// `@neyuki/update`: `main` calls `__nyk_init_update`.
+    pub update: bool,
+}
+
+impl TlsModules {
+    /// Whether the executable needs the platform TLS libraries.
+    pub(crate) fn any(self) -> bool {
+        self.net || self.http || self.update
+    }
+}
+
+/// Which of the TLS-backed bundled modules the units include. Both IR
+/// emission (which calls their `__nyk_init_*`) and native linking (which
+/// adds platform TLS libraries) share this check so they cannot drift apart.
+pub(crate) fn tls_modules(units: &[ModuleUnit]) -> TlsModules {
+    let mut modules = TlsModules::default();
     for unit in units.iter().skip(1) {
         for name in unit.names {
             match name.strip_prefix("@neyuki/").unwrap_or(name.as_str()) {
-                "net" => net = true,
-                "http" => http = true,
+                "net" => modules.net = true,
+                "http" => modules.http = true,
+                "update" => modules.update = true,
                 _ => {}
             }
         }
     }
-    (net, http)
+    modules
 }
 
 /// Like [`emit_llvm_modules`], with `assets` and the libraries of native
 /// packages (`natives`) embedded in the module: each is a constant that
 /// `main` registers with the runtime (`__nyk_asset`, `__nyk_native_module`)
-/// before the entry script runs.
+/// before the entry script runs. So is each `(key, value)` of `meta`, the
+/// app metadata `@neyuki/update` reads (`__nyk_app_meta`).
 pub fn emit_llvm_program(
     units: &[ModuleUnit],
     assets: &[Asset],
     natives: &[NativeUnit],
+    meta: &[(String, String)],
     opt_level: OptLevel,
     options: &LlvmOptions,
 ) -> String {
@@ -147,7 +167,7 @@ pub fn emit_llvm_program(
     }
 
     let mut registrations = String::new();
-    let (init_net, init_http) = tls_modules(units);
+    let tls = tls_modules(units);
     for (module, unit) in units.iter().enumerate().skip(1) {
         for name in unit.names {
             let sym = collector.intern_name(name);
@@ -167,11 +187,22 @@ pub fn emit_llvm_program(
             ));
         }
     }
-    if init_net {
+    for (key, value) in meta {
+        let key = collector.intern_name(key);
+        let value = collector.intern_name(value);
+        registrations.push_str(&format!(
+            "  call void @__nyk_app_meta(ptr {}, ptr {})\n",
+            key, value
+        ));
+    }
+    if tls.net {
         registrations.push_str("  call void @__nyk_init_net()\n");
     }
-    if init_http {
+    if tls.http {
         registrations.push_str("  call void @__nyk_init_http()\n");
+    }
+    if tls.update {
+        registrations.push_str("  call void @__nyk_init_update()\n");
     }
 
     let mut asset_data = String::new();

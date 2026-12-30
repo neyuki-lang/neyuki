@@ -33,6 +33,9 @@ tiny_http = "0.12.2"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "brotli", "charset"] }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 memchr = "2"
+# `@neyuki/update` reads the update manifest, as the VM does with the same
+# crate (src/app/updater.rs is shared).
+serde_json = "1"
 # `@neyuki/yaml`, with the VM's YAML 1.2 event parser.
 saphyr-parser = "0.4"
 # `@neyuki/crypto`, with the VM's RustCrypto / dalek crates.

@@ -2708,6 +2708,225 @@ err(inst2.wait, inst2, -1)
     check_extern_case("stdlib_os_single_instance", &src, Expect::SameAsVm);
 }
 
+/// Serves the files under `root` on `port` from a thread of this process,
+/// reading each one when it is requested, so the program under test changes
+/// what is published by writing files (and can wait on it in a `try`, which
+/// a server in the same interpreter could not answer).
+fn serve_files(root: PathBuf, port: u16) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("bind the test server");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let Ok(clone) = stream.try_clone() else {
+                continue;
+            };
+            let mut reader = BufReader::new(clone);
+            let mut request = String::new();
+            if reader.read_line(&mut request).is_err() {
+                continue;
+            }
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            let path = request.split_whitespace().nth(1).unwrap_or("/");
+            let reply = match std::fs::read(root.join(path.trim_start_matches('/'))) {
+                Ok(body) => [
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes(),
+                    body,
+                ]
+                .concat(),
+                Err(_) => {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                }
+            };
+            let _ = stream.write_all(&reply);
+        }
+    });
+}
+
+#[test]
+fn update_matches_the_vm() {
+    // `@neyuki/update` against a local server: a good update with progress,
+    // then a bad hash, a bad signature, another key and an older version.
+    if llvm_tool("opt").is_none() {
+        return;
+    }
+    let site = scratch_dir("stdlib_update_site");
+    serve_files(site.clone(), 17392);
+    let src = r#"local update = require("@neyuki/update")
+local crypto = require("@neyuki/crypto")
+local fs = require("@neyuki/fs")
+local string = require("@neyuki/string")
+
+local SITE = "@SITE@"
+local BASE = "http://127.0.0.1:17392"
+local APP = "test.neyuki.parity"
+local target = update.config().target
+local keys = crypto.generateKeyPair("ed25519")
+local other = crypto.generateKeyPair("ed25519")
+
+local function publish(payload, version, key, served)
+    local r = { app = APP, version = version, target = target, size = #payload,
+        sha256 = crypto.hash(payload), notes = "Notes." }
+    local message = "neyuki-update-v1\napp: " .. r.app .. "\nversion: " .. r.version
+        .. "\ntarget: " .. r.target .. "\nsize: " .. tostring(r.size)
+        .. "\nsha256: " .. r.sha256 .. "\nnotes-sha256: " .. crypto.hash(r.notes) .. "\n"
+    local targets = {}
+    targets[target] = { url = BASE .. "/payload", size = r.size, sha256 = r.sha256,
+        signature = crypto.sign(message, key ?? keys.privateKey) }
+    fs.write(fs.join(SITE, "latest.json"),
+        json.encode({ format = 1, app = APP, version = version, notes = r.notes, targets = targets }))
+    fs.write(fs.join(SITE, "payload"), served ?? payload)
+end
+
+local function has(err, needle) return string.find(tostring(err), needle, 1, true) != nil end
+
+local options = { url = BASE .. "/latest.json", pubkey = keys.publicKey, app = APP, version = "1.0.0" }
+local payload = string.rep("parity payload line\n", 10000)
+publish(payload, "2.0.0")
+
+local release = update.check(options)
+print("check", release.version, release.current, release.downgrade, release.size == #payload, release.notes)
+local calls, last = 0, 0
+local path = update.download(release, { onProgress = function(received, total)
+    calls += 1
+    last = received
+end })
+print("download", calls > 1, last == #payload, fs.read(path) == payload)
+local exe = fs.join(fs.dirname(path), "app")
+fs.write(exe, "old")
+print("install", update.install(release, path, { exe = exe }) == exe, fs.read(exe) == payload, #fs.list(fs.dirname(path)))
+print("given up", try(update.download, release, { dir = SITE, onProgress = function() error("enough", 0) end }))
+
+publish(payload, "2.0.0", nil, string.rep("PARITY PAYLOAD LINE\n", 10000))
+local okh, errh = try(update.download, release)
+print("bad hash", okh, has(errh, "does not match the SHA-256"))
+publish(payload, "2.0.0", other.privateKey)
+local oks, errs = try(update.check, options)
+print("other key", oks, has(errs, "does not verify"))
+publish(payload, "2.0.0")
+fs.write(fs.join(SITE, "latest.json"), (string.gsub(fs.read(fs.join(SITE, "latest.json")), "\"2%.0%.0\"", "\"3.0.0\"")))
+local okb, errb = try(update.check, options)
+print("relabelled", okb, has(errb, "does not verify"))
+publish(payload, "0.5.0")
+print("older", update.check(options))
+local down = update.check({ url = options.url, pubkey = options.pubkey, app = APP, version = "1.0.0", allowDowngrade = true })
+print("downgrade", down.version, down.downgrade)
+print("bad url", has(select(2, try(update.check, { url = "http://example.com/x", pubkey = keys.publicKey, app = APP, version = "1.0.0" })), "https://"))
+fs.remove(fs.dirname(path), true)
+"#
+    .replace("@SITE@", &site.display().to_string().replace('\\', "/"));
+    check_extern_case("stdlib_update", &src, Expect::SameAsVm);
+}
+
+#[test]
+fn a_native_app_updates_itself_and_restarts() {
+    // Two versions of an app: the old one installs the new one over its own
+    // executable and starts it.
+    let Some(clang) = clang() else {
+        return;
+    };
+    const PORT: u16 = 17393;
+    let dir = scratch_dir("native_update");
+    let site = dir.join("site");
+    std::fs::create_dir_all(&site).expect("create site");
+    let key = dir.join("update.key");
+    let run = |command: &mut Command, what: &str| -> String {
+        let out = command.output().expect("run a command");
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            what,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    };
+    run(
+        neyuki().args(["update", "keygen", "--out"]).arg(&key),
+        "keygen",
+    );
+    let pubkey = run(
+        neyuki().args(["update", "pubkey", "--key"]).arg(&key),
+        "pubkey",
+    );
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).expect("create project");
+    std::fs::write(
+        project.join("main.nyk"),
+        r#"local update = require("@neyuki/update")
+local config = update.config()
+print("running", config.version, config.app, config.built, os.args()[1])
+if config.version == "1.0.0" then
+    local release = update.check()
+    update.install(release, update.download(release))
+    update.restart()
+end
+"#,
+    )
+    .expect("write main.nyk");
+    let name = if cfg!(windows) { "app.exe" } else { "app" };
+    let build = |version: &str| {
+        std::fs::write(
+            project.join("neyuki.toml"),
+            format!(
+                "[package]\nname = \"native-update\"\nversion = \"{version}\"\n\n\
+                 [app]\nidentifier = \"test.neyuki.native\"\n\n[app.update]\n\
+                 url = \"http://127.0.0.1:{PORT}/latest.json\"\npubkey = \"{}\"\n",
+                pubkey.trim()
+            ),
+        )
+        .expect("write neyuki.toml");
+        let exe = dir.join(version).join(name);
+        std::fs::create_dir_all(dir.join(version)).expect("create dir");
+        run(
+            neyuki()
+                .args(["build", "--native", "--summary", "none"])
+                .arg(&project)
+                .arg("-o")
+                .arg(&exe)
+                .env("NEYUKI_CLANG", &clang)
+                .env("NEYUKI_RT_LIB", nyk_rt()),
+            "build --native",
+        );
+        exe
+    };
+    let (old, new) = (build("1.0.0"), build("1.1.0"));
+    std::fs::copy(&new, site.join(name)).expect("publish");
+    run(
+        neyuki()
+            .args(["update", "manifest", "--version", "1.1.0"])
+            .args(["--app", "test.neyuki.native", "--base-url"])
+            .arg(format!("http://127.0.0.1:{PORT}/"))
+            .arg("--key")
+            .arg(&key)
+            .arg("-o")
+            .arg(site.join("latest.json"))
+            .arg(&new),
+        "update manifest",
+    );
+    serve_files(site, PORT);
+    // The new process may outlive the old one on Windows, but it holds the
+    // same pipe, so `output` waits for both.
+    let out = run(Command::new(&old).arg("hello"), "the old version");
+    assert_eq!(
+        out,
+        "running\t1.0.0\ttest.neyuki.native\ttrue\thello\n\
+         running\t1.1.0\ttest.neyuki.native\ttrue\thello\n"
+    );
+    assert!(
+        std::fs::read(&old).expect("read") == std::fs::read(&new).expect("read"),
+        "the executable was replaced"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn neyuki_io_and_fs_are_compiled_in() {
     // `@neyuki/io` and `@neyuki/fs` are written in Neyuki on runtime natives;

@@ -93,6 +93,24 @@ impl ExecutionLimits {
         self
     }
 
+    /// The `neyuki run` options that give another process what is left of
+    /// these limits.
+    pub fn to_flags(&self) -> Vec<String> {
+        let mut flags = Vec::new();
+        if let Some(budget) = self.instruction_budget {
+            let left = budget.saturating_sub(self.instructions_executed).max(1);
+            flags.push(format!("--max-instructions={}", left));
+        }
+        if let Some(bytes) = self.heap_limit_bytes {
+            flags.push(format!("--max-memory={}", bytes));
+        }
+        if let Some(deadline) = self.deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            flags.push(format!("--timeout={}ms", left.as_millis().max(1)));
+        }
+        flags
+    }
+
     /// Returns a handle that another thread can flip to cancel execution.
     pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
         self.interrupt_flag.clone()

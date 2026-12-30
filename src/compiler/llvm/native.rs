@@ -41,7 +41,7 @@ too, the libraries of the native packages it requires (for the target)
 are embedded, and so are
 the standard libraries math, string, table, buffer, os, coroutine, task, bit, utf8, json,
 @neyuki/io, @neyuki/fs, @neyuki/net, @neyuki/crypto, @neyuki/http, @neyuki/toml, @neyuki/csv,
-@neyuki/yaml and @neyuki/ffi. The project's assets ([app] assets in neyuki.toml, else the
+@neyuki/yaml, @neyuki/ffi and @neyuki/update. The project's assets ([app] assets in neyuki.toml, else the
 assets directory if there is one, plus every --asset) are embedded in the
 executable, where fs.read and fs.readBuffer find them.
 
@@ -179,7 +179,7 @@ fn emit(args: &Args) -> Result<(String, TargetSpec), String> {
         })
         .collect();
     let natives = native_units(&project);
-    let ll = emit_llvm_program(&units, &[], &natives, args.opt_level, &llvm_options);
+    let ll = emit_llvm_program(&units, &[], &natives, &[], args.opt_level, &llvm_options);
     Ok((ll, target))
 }
 
@@ -621,6 +621,16 @@ fn run_native_build(
             .push(Node::note(format!("... {} more", assets.len() - SHOWN), ""));
     }
 
+    // `[app.update]`, for `@neyuki/update`.
+    let meta = crate::app::build::native_app_meta(&root)?;
+    let pubkey = meta
+        .iter()
+        .find(|(key, _)| key == "update.pubkey")
+        .map(|(_, value)| value.as_str());
+    for asset in &assets {
+        crate::app::build::refuse_update_key(&asset.path, &asset.data, pubkey)?;
+    }
+
     let (ll, uses_tls) = progress.run(&mut steps.emit, || {
         let units: Vec<ModuleUnit> = project
             .modules
@@ -632,14 +642,14 @@ fn run_native_build(
                 paths: &module.paths,
             })
             .collect();
-        let (init_net, init_http) = crate::compiler::llvm::emit::tls_modules(&units);
+        let tls = crate::compiler::llvm::emit::tls_modules(&units);
         let options = LlvmOptions {
             runtime: RuntimeMode::Extern,
             target: Some(target.clone()),
             debug: debug::is_supported(&target.triple),
         };
         let natives = native_units(&project);
-        let ll = emit_llvm_program(&units, &assets, &natives, args.opt_level, &options);
+        let ll = emit_llvm_program(&units, &assets, &natives, &meta, args.opt_level, &options);
         let functions: usize = project
             .modules
             .iter()
@@ -651,7 +661,7 @@ fn run_native_build(
             plural(functions, "function", "functions"),
             format_size(ll.len() as u64)
         );
-        Ok(((ll, init_net || init_http), detail))
+        Ok(((ll, tls.any()), detail))
     })?;
 
     let rt_lib = progress.run(&mut steps.runtime, || {

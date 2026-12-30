@@ -1,0 +1,214 @@
+-- Signed updates for apps built with `neyuki build`.
+--
+-- Everything that touches the network or the disk is native
+-- (src/vm/libs/update.rs and crates/nyk_rt/src/updatelib.rs, both on
+-- src/app/updater.rs). This module checks arguments, resolves options
+-- against what the app was built with, and runs a download's progress loop,
+-- so progress callbacks run in Neyuki on the calling task.
+
+local table = require("@neyuki/table")
+
+export type Config = {
+    url: string?,
+    pubkey: string?,
+    app: string?,
+    version: string?,
+    target: string,
+    built: boolean,
+}
+
+export type Release = {
+    app: string,
+    version: string,
+    current: string,
+    target: string,
+    url: string,
+    size: number,
+    sha256: string,
+    signature: string,
+    notes: string?,
+    pubkey: string,
+    downgrade: boolean,
+}
+
+export type CheckOptions = {
+    url: string?,
+    pubkey: string?,
+    app: string?,
+    version: string?,
+    target: string?,
+    allowDowngrade: boolean?,
+    timeout: number?,
+}
+
+export type DownloadOptions = {
+    onProgress: ((received: number, total: number) -> ())?,
+    dir: string?,
+    timeout: number?,
+}
+
+export type InstallOptions = {
+    exe: string?,
+}
+
+export type RestartOptions = {
+    exe: string?,
+    args: {string}?,
+}
+
+local update = {}
+
+local function checkTable(t: any, name: string): {[string]: any}
+    if t == nil then return {} end
+    if type(t) != "table" then error(name .. " must be a table, got " .. type(t)) end
+    return t
+end
+
+local function option(options: {[string]: any}, key: string, kind: string): any
+    local value = options[key]
+    if value != nil and type(value) != kind then
+        error(key .. " must be a " .. kind .. ", got " .. type(value))
+    end
+    return value
+end
+
+local function timeoutOption(options: {[string]: any}): number?
+    local timeout = option(options, "timeout", "number")
+    if timeout != nil and not (timeout > 0) then error("timeout must be a positive number") end
+    return timeout
+end
+
+-- What the app was built with: the `[app.update]` url and pubkey, its
+-- version and identifier, and its target. `built` is false under
+-- `neyuki run`. Without `[app.update]`, `url` and `pubkey` are nil, and
+-- `check` takes them from its options.
+function update.config(): Config
+    return __update_config()
+end
+
+-- A value the app was built with, or else the option that gives it. A
+-- built-in value cannot be replaced, so an app only ever trusts the key it
+-- was built with.
+local function resolve(config: Config, options: {[string]: any}, key: string, configKey: string): string
+    local given = option(options, key, "string")
+    local builtIn = config[configKey]
+    if builtIn != nil then
+        if given != nil and given != builtIn then
+            error(key .. " is built into this app and cannot be replaced")
+        end
+        return builtIn
+    end
+    if given == nil then
+        error("this app was built without [app.update]; pass options." .. key)
+    end
+    return given
+end
+
+local function releaseFields(release: Release)
+    if type(release) != "table" then error("release must be a table from update.check") end
+    return release.app, release.version, release.target, release.url, release.size,
+        release.sha256, release.signature, release.notes
+end
+
+-- Fetches the update manifest and returns the release to install, with its
+-- signature verified, or nil when the app is up to date or the manifest has
+-- no build for its target. An older release is only returned with
+-- `allowDowngrade = true`. Raises an error when the manifest cannot be
+-- fetched or read, is for another app, or its signature does not verify.
+function update.check(options: CheckOptions?): Release?
+    local opts = checkTable(options, "options")
+    local config = __update_config()
+    local url = option(opts, "url", "string") ?? config.url
+    if url == nil then error("this app was built without [app.update]; pass options.url") end
+    local pubkey = resolve(config, opts, "pubkey", "pubkey")
+    local app = resolve(config, opts, "app", "app")
+    local version = resolve(config, opts, "version", "version")
+    local target = config.target
+    if config.built then
+        if opts.target != nil and opts.target != target then
+            error("target is fixed for a built app")
+        end
+    else
+        target = option(opts, "target", "string") ?? target
+    end
+    local allowDowngrade = option(opts, "allowDowngrade", "boolean") ?? false
+    local release = __update_check(url, pubkey, app, version, target, allowDowngrade, timeoutOption(opts))
+    if release == nil then return nil end
+    release.current = version
+    release.pubkey = pubkey
+    return table.freeze(release)
+end
+
+-- The key to verify `release` with: the built-in one, or the one `check`
+-- was given when the app has none.
+local function releaseKey(release: Release): string
+    local config = __update_config()
+    return config.pubkey ?? release.pubkey
+end
+
+-- Downloads `release` and returns the path of the verified file. Only the
+-- calling task waits; `onProgress(received, total)` is called on it as the
+-- bytes arrive. The size and SHA-256 are checked against the signed
+-- manifest, and a file that does not match is deleted and raises an error,
+-- as does a transfer that stops for `timeout` seconds.
+function update.download(release: Release, options: DownloadOptions?): string
+    local opts = checkTable(options, "options")
+    local onProgress = option(opts, "onProgress", "function")
+    local dir = option(opts, "dir", "string")
+    local config = __update_config()
+    local app, version, target, url, size, sha256, signature, notes = releaseFields(release)
+    local id = __update_download(
+        app, version, target, url, size, sha256, signature, notes, releaseKey(release),
+        config.version ?? release.current, release.downgrade == true,
+        dir, timeoutOption(opts)
+    )
+    -- When `onProgress` fails or the task is cancelled, the download stops
+    -- and its file goes; after `return path` this does nothing.
+    defer __update_cancel(id)
+    local seen = -1
+    while true do
+        local received, total, path = __update_poll(id, seen)
+        if onProgress != nil and received != seen then onProgress(received, total) end
+        seen = received
+        if path != nil then return path end
+    end
+end
+
+-- Replaces the app with the file `download` returned for `release`, after
+-- checking its size, SHA-256 and signature once more. The running app keeps
+-- running; `update.restart` starts the new version. `options.exe` names the
+-- file to replace, which is required under `neyuki run` and otherwise
+-- defaults to the running app. The temporary directory `download` made for
+-- the file is deleted. Returns the path that was replaced.
+function update.install(release: Release, path: string, options: InstallOptions?): string
+    if type(path) != "string" then error("path must be the string update.download returned") end
+    local opts = checkTable(options, "options")
+    local exe = option(opts, "exe", "string")
+    local config = __update_config()
+    local app, version, target, url, size, sha256, signature, notes = releaseFields(release)
+    return __update_install(
+        app, version, target, url, size, sha256, signature, notes, releaseKey(release),
+        config.version ?? release.current, release.downgrade == true,
+        path, exe
+    )
+end
+
+-- Starts the app again, with `options.args` (default: `os.args()`), and
+-- ends this process. On Unix the new version takes over this process; on
+-- Windows it starts and this one exits. Under `neyuki run` there is no app
+-- to restart, so `options.exe` must name what to start.
+function update.restart(options: RestartOptions?): ()
+    local opts = checkTable(options, "options")
+    local exe = option(opts, "exe", "string")
+    local args = option(opts, "args", "table") ?? os.args()
+    for i, arg in ipairs(args) do
+        if type(arg) != "string" then error("args[" .. tostring(i) .. "] must be a string") end
+    end
+    __update_restart(exe, table.unpack(args))
+end
+
+-- What an earlier update left behind (the old executable Windows could not
+-- delete while it ran) goes away as soon as the app loads this module.
+__update_cleanup()
+
+return table.freeze(update)

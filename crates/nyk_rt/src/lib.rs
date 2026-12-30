@@ -118,6 +118,12 @@ mod tablelib;
 mod tasklib;
 mod tomllib;
 mod trace;
+mod updatelib;
+// The update manifest, signatures and installing, shared with the VM and
+// `neyuki update`, whose signing half native builds do not use.
+#[allow(dead_code)]
+#[path = "../../../src/app/updater.rs"]
+mod updater;
 mod utf8lib;
 mod yamllib;
 
@@ -126,7 +132,7 @@ mod yamllib;
 /// when they differ. Raise it together with `ABI_SYMBOL` in
 /// `src/compiler/llvm/runtime.rs`, where the rules for that are.
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn __nyk_abi_6() {}
+pub extern "C-unwind" fn __nyk_abi_7() {}
 
 /// Set in the `raw` of a string value that points to a plain C string, one of
 /// this library's own names. Every other string value points to bytes with
