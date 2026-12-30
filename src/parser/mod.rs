@@ -126,12 +126,11 @@ pub struct Parser {
 
 /// Words reserved for features to come. The tokenizer reads them as names,
 /// so they stay usable as field, method and key names (`coroutine.yield`,
-/// `{ class = c }`), but they cannot name a variable. `defer` is also a
+/// `{ import = i }`), but they cannot name a variable. `defer` is also a
 /// keyword already.
 pub(crate) const FUTURE_KEYWORDS: &[&str] = &[
     "async",
     "await",
-    "class",
     "defer",
     "export",
     "impl",

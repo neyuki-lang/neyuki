@@ -22,7 +22,7 @@ This document defines the formal grammar, lexical structure, type system, and ev
   `defer` has no meaning yet; it is reserved for a statement to come.
 - Words reserved for future use. They are names to the tokenizer, but cannot name a variable:
   ```text
-  async     await     class     defer     export    impl
+  async     await     defer     export    impl
   import    interface trait     yield
   ```
 - Contextual words are ordinary names except in one position, so they can name variables too:

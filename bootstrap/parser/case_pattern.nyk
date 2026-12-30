@@ -464,11 +464,11 @@ lower = function(parser, pat, root: string, path: {any}, helpers)
         return lower_variant(parser, root, path, pat.enum_name, pat.variant, pat.args, helpers)
     elseif k == "Struct" then
         local callee = pat.callee
-        local struct_ref = variable(callee[1] ?? "")
+        local class = variable(callee[1] ?? "")
         for i = 2, #callee do
-            struct_ref = Expr.Member(struct_ref, callee[i], NodeId.next())
+            class = Expr.Member(class, callee[i], NodeId.next())
         end
-        local is_fn = Expr.Member(struct_ref, "is", NodeId.next())
+        local is_fn = Expr.Member(class, "is", NodeId.next())
         local is_instance = Expr.Call(is_fn, { subject(root, path) }, NodeId.next())
         local out_cond = is_instance
         local out_binds = {}

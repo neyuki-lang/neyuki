@@ -28,15 +28,15 @@ assert(none?:end() == nil, "an optional call on nil")
 -- 4. Words reserved for future use are field, key and method names
 assert(type(coroutine.yield) == "function", "coroutine.yield")
 assert(type(task.defer) == "function", "task.defer")
-local r = { class = "c", import = 1, async = true }
+local r = { impl = "c", import = 1, async = true }
 r.yield = 2
-assert(r.class == "c" and r.import == 1 and r.async, "reserved words as keys")
+assert(r.impl == "c" and r.import == 1 and r.async, "reserved words as keys")
 assert(r?.yield == 2, "a reserved word after ?.")
 function r:await()
     return self.yield
 end
 assert(r:await() == 2 and r?:await() == 2, "a reserved word as a method")
-local { class as kind, yield as y } = r
+local { impl as kind, yield as y } = r
 assert(kind == "c" and y == 2, "as binds a reserved field to a name")
 
 -- 5. `type` stays a name for the builtin
@@ -47,3 +47,8 @@ do
 end
 
 print("[pass] reserved_words")
+
+-- `class` is an ordinary name; a later declaration can be told apart by what
+-- follows it, as `struct` is
+local class, struct = "a", "b"
+assert(class .. struct == "ab", "class and struct are not reserved")

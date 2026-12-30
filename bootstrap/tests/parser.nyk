@@ -263,7 +263,7 @@ end
     end)
 
     it("reserves words for future use", function()
-        for _, word in ipairs({ "async", "await", "class", "defer", "export", "impl", "import", "interface", "trait", "yield" }) do
+        for _, word in ipairs({ "async", "await", "defer", "export", "impl", "import", "interface", "trait", "yield" }) do
             for _, src in ipairs({
                 `local {word} = 1`,
                 `print({word})`,
