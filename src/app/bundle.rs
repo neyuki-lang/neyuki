@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
@@ -107,9 +107,12 @@ pub enum Entry {
 #[derive(Debug)]
 enum Source {
     Memory(Arc<[u8]>),
-    /// `base` is the offset of the first file's contents in `path`.
+    /// `base` is the offset of the first file's contents in `path`. The file
+    /// stays open, so an app that `@neyuki/update` replaces on disk keeps
+    /// reading the bundle it started with.
     File {
         path: PathBuf,
+        file: Mutex<File>,
         base: u64,
     },
 }
@@ -415,12 +418,13 @@ impl Bundle {
             .metadata()
             .map_err(|err| format!("cannot open {}: {}", path.display(), err))?
             .len();
-        let (meta, files, base) = read_index(BufReader::new(file), len)?;
+        let (meta, files, base) = read_index(BufReader::new(&file), len)?;
         Ok(Self::new(
             meta,
             files,
             Source::File {
                 path: path.to_path_buf(),
+                file: Mutex::new(file),
                 base,
             },
         ))
@@ -447,12 +451,13 @@ impl Bundle {
             .checked_sub(payload_len)
             .ok_or_else(|| format!("{} carries a damaged bundle", path.display()))?;
         file.seek(SeekFrom::Start(start)).map_err(open_err)?;
-        let (meta, files, base) = read_index(BufReader::new(file), payload_len)?;
+        let (meta, files, base) = read_index(BufReader::new(&file), payload_len)?;
         Ok(Some(Self::new(
             meta,
             files,
             Source::File {
                 path: path.to_path_buf(),
+                file: Mutex::new(file),
                 base: start + base,
             },
         )))
@@ -482,6 +487,15 @@ impl Bundle {
     /// An app metadata value (`name`, `version`, `identifier`, `entry`, ...).
     pub fn meta(&self, key: &str) -> Option<&str> {
         self.meta.get(key).map(String::as_str)
+    }
+
+    /// The file the bundle is read from: the executable it is appended to,
+    /// or a `.nykpak` file. `None` for a bundle held in memory.
+    pub fn file_path(&self) -> Option<&Path> {
+        match &self.source {
+            Source::Memory(_) => None,
+            Source::File { path, .. } => Some(path),
+        }
     }
 
     /// Every app metadata entry, sorted by key.
@@ -514,8 +528,8 @@ impl Bundle {
             Source::Memory(bytes) => {
                 Ok(bytes[offset as usize..(offset + stored) as usize].to_vec())
             }
-            Source::File { path, base } => (|| {
-                let mut file = File::open(path)?;
+            Source::File { file, base, .. } => (|| {
+                let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
                 file.seek(SeekFrom::Start(base + offset))?;
                 let mut buf = vec![0; usize::try_from(stored).map_err(io::Error::other)?];
                 file.read_exact(&mut buf)?;

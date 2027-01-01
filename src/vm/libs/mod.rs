@@ -26,6 +26,7 @@ pub mod strlib;
 pub mod table;
 pub mod task;
 pub mod toml;
+pub mod update;
 pub mod utf8;
 pub mod yaml;
 
@@ -85,6 +86,7 @@ pub fn register_natives(vm: &mut VM) {
         log::NATIVES,
         net::NATIVES,
         toml::NATIVES,
+        update::NATIVES,
         yaml::NATIVES,
     ] {
         for def in natives {

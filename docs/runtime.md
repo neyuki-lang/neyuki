@@ -11,6 +11,7 @@ neyuki repl                       interactive session
 neyuki test [filter|path...]      run .nyk test scripts (default: tests/)
 neyuki build [project]            build a standalone app executable
 neyuki unpack <app> [-o dir]      extract a built app's scripts and assets
+neyuki update <command>           sign app updates: keygen, pubkey, manifest
 neyuki pkg <command>              manage the project manifest and packages
 neyuki dap                        Debug Adapter Protocol server on stdio
 neyuki lsp                        Language Server Protocol server on stdio
@@ -99,7 +100,7 @@ The `math`, `string` (with `s:upper()` style methods on strings), `table`, `buff
 
 The [`os`](reference/os.md) library is there too, as the global `os` and `require("@neyuki/os")`: `clock`, `time`, `date` (with the same strftime codes and local time zone as the VM), `difftime`, `getenv`, `sleep`, `exit`, `args` (the arguments after the executable), `run`, `app` (always `{ bundled = false }`), `dataDir`, `configDir`, `cacheDir`, `spawn` and `singleInstance`. `os.run` and `os.sleep` block the whole program, tasks included. `os.spawn` returns the same connection objects as `@neyuki/net`, and `os.singleInstance` works with `wait` offloaded to the background worker pool; `os.protect` and `os.unprotect` are not available yet and fail when called.
 
-`require("@neyuki/io")`, `require("@neyuki/fs")`, `require("@neyuki/net")`, `require("@neyuki/crypto")`, `require("@neyuki/http")`, `require("@neyuki/toml")`, `require("@neyuki/csv")`, `require("@neyuki/yaml")` and `require("@neyuki/ffi")` compile in the bundled `lib/*.nyk` modules like any other module, on top of their natives in `libnyk_rt` (`__io_write`, `__fs_read`, `__net_connect`, `__crypto_hash`, `__http_request`, `__toml_decode`, `__csv_decode`, `__yaml_decode`, `__ffi_open`, ...). Blocking `@neyuki/net`, `@neyuki/http`, `os.spawn` and `os.singleInstance` operations run on a background worker pool so inside a task only that task suspends. `io.write` and `print` share C's stdout, so their output stays in order. Other standard library modules (`log`, `test`, ...) are a build warning and fail when the program runs. Native builds have no permission sandbox (`--allow-read` and friends).
+`require("@neyuki/io")`, `require("@neyuki/fs")`, `require("@neyuki/net")`, `require("@neyuki/crypto")`, `require("@neyuki/http")`, `require("@neyuki/toml")`, `require("@neyuki/csv")`, `require("@neyuki/yaml")`, `require("@neyuki/ffi")` and `require("@neyuki/update")` compile in the bundled `lib/*.nyk` modules like any other module, on top of their natives in `libnyk_rt` (`__io_write`, `__fs_read`, `__net_connect`, `__crypto_hash`, `__http_request`, `__toml_decode`, `__csv_decode`, `__yaml_decode`, `__ffi_open`, ...). Blocking `@neyuki/net`, `@neyuki/http`, `@neyuki/update`, `os.spawn` and `os.singleInstance` operations run on a background worker pool so inside a task only that task suspends. `io.write` and `print` share C's stdout, so their output stays in order. Other standard library modules (`log`, `test`, ...) are a build warning and fail when the program runs. Native builds have no permission sandbox (`--allow-read` and friends).
 
 The project's assets are embedded in the executable, chosen as `neyuki build` chooses them: the `assets` of `[app]` in `neyuki.toml`, else the `assets` directory if there is one, plus every `--asset`. As in a bundled app, an embedded file shadows the disk under its path in the project: `fs.read("assets/level.txt")` and `fs.readBuffer("assets/sfx/boom.wav")` (a [buffer](reference/buffer.md) for binary data such as audio) read the copy inside the executable wherever it runs from, `fs.list`, `fs.isDir`, `fs.exists` and `fs.info` see the embedded directories, and writing to an embedded path is an error (`` `assets/level.txt` is bundled with the app and read-only``). Paths are normalized first, so `./assets//level.txt` is the same file. Every other path is the real file system. Each asset is a constant in the LLVM module that `main` registers with `__nyk_asset` before the entry script runs.
 
@@ -146,11 +147,82 @@ A module that does not exist is a **build error** that names the file that requi
 
 ### Building apps
 
-`neyuki build [project]` writes a standalone executable that holds the entry script, the modules it needs and an asset folder (default `assets`) in an embedded read-only file system, so `fs.read("assets/logo.png")` and `require` resolve inside the bundle. Options: `-o`/`--out`, `--name`, `--version`, `--icon`, `--asset` (repeatable), `--console` (keep the Windows console window), `--runtime` and `--no-runtime`. The `[app]` section of `neyuki.toml` sets `name`, `identifier`, `icon`, `assets`, `publisher` and `copyright`. A built app reads its own details with [`os.app()`](reference/os.md). Bundled files are deflated when that makes them noticeably smaller (scripts, native libraries, uncompressed assets) and stored as they are otherwise (PNGs, fonts and other already compressed files); the app sees their original contents. Symlinks are not bundled: one inside an asset directory is skipped with a warning, and listing one as an asset is an error. A single file may be at most 512 MiB and all files together 1 GiB.
+`neyuki build [project]` writes a standalone executable that holds the entry script, the modules it needs and an asset folder (default `assets`) in an embedded read-only file system, so `fs.read("assets/logo.png")` and `require` resolve inside the bundle. Options: `-o`/`--out`, `--name`, `--version`, `--icon`, `--asset` (repeatable), `--console` (keep the Windows console window), `--runtime` and `--no-runtime`. The `[app]` section of `neyuki.toml` sets `name`, `identifier`, `icon`, `assets`, `publisher` and `copyright`, and `[app.update]` where the app looks for [updates](#updating-apps). A built app reads its own details with [`os.app()`](reference/os.md). Bundled files are deflated when that makes them noticeably smaller (scripts, native libraries, uncompressed assets) and stored as they are otherwise (PNGs, fonts and other already compressed files); the app sees their original contents. Symlinks are not bundled: one inside an asset directory is skipped with a warning, and listing one as an asset is an error. A single file may be at most 512 MiB and all files together 1 GiB.
 
 `neyuki build --no-runtime` leaves the runtime and the registry packages out, for people who already have Neyuki installed. It writes the bundle as `dist/<name>.nykpak` (or `-o <path>`, which names the files `<path>.nykpak`, `<path>` and `<path>.cmd`) with two launchers next to it: a shell script for Linux and macOS and a `.cmd` file for Windows. Each runs the bundle with the `neyuki` on `PATH` (`neyuki run <name>.nykpak`, which also works by hand). When there is none, it exits with 127 (9009 on Windows) and prints the command that installs Neyuki: `curl -fsSL https://neyuki.cc/install.sh | sh` from the shell launcher, the PowerShell one from the `.cmd` file (see [Install](https://github.com/neyuki-lang/neyuki#install)). The app then loads its `[dependencies]` from the global packages instead of the bundle. Before it starts, the runtime checks that it is at least the version that built the app and that each dependency is installed globally at a version matching the manifest's requirement; if not, it lists what is missing and prints the `neyuki pkg install -g` command that installs it. `--icon` and `--console` have no effect on such a build, and `--runtime` cannot be combined with it. Neyuki releases before this option cannot run a `.nykpak`, and releases before 0.14 cannot run one with compressed files; newer releases still run older `.nykpak` files.
 
 `neyuki unpack <app>` extracts a built app into a directory (default `<app>-unpacked`, or `-o`/`--out`). It accepts the executable, a macOS `.app` or the `app.nykpak` inside one. Scripts are bundled as they are in the project, so `.nyk` files come back as their source; every `.nykb` file is also written next to itself as decompiled `.nyk` (unless the bundle already has that file, or with `--no-decompile`), and the app's metadata goes to `bundle.toml`. Building an app does not hide its code.
+
+### Updating apps
+
+A built app can update itself with [`@neyuki/update`](reference/update.md): it checks an update manifest on your server, downloads the release for its platform, checks it against the signature you made, and replaces itself. Only releases signed with your key are installed.
+
+**Keys.** `neyuki update keygen` makes an Ed25519 key pair. The private key goes to `~/.neyuki/keys/update.key` (`$NEYUKI_HOME/keys`, or `--out <file>`), readable only by you on Unix; `keygen` refuses to write it inside a project or Git repository, and will not overwrite one without `--force`. Keep it out of version control and backed up: apps built with its public key accept no update signed with any other, so losing it means your users must reinstall by hand, and leaking it lets anyone sign updates for them. On CI, put the PEM file's contents in the `NEYUKI_UPDATE_KEY` secret. `keygen` prints the public key, which goes into `neyuki.toml` with the manifest's URL:
+
+```toml
+[app.update]
+url = "https://example.com/notes/latest.json"
+pubkey = "rF5gq5wQK0m1y0z3...="
+```
+
+`neyuki build` (and `build --native`) embeds both, with the app's version and `identifier`, and fails when the URL is not `https://`, the key is not one, or a bundled file contains the private key. `neyuki update pubkey [--key <file>]` prints the public key of a private key again.
+
+**Publishing.** Build each platform's app with the new version, then sign them and write the manifest:
+
+```bash
+neyuki update manifest --base-url https://example.com/notes/1.4.0/ \
+    --notes "Faster search." -o dist/latest.json \
+    dist/notes-linux dist/Notes.exe dist/Notes.app
+```
+
+Each artifact's target comes from its header (a universal macOS binary or a static Linux executable gets an entry per target it runs as) unless it is given as `<file>=<target>`; its URL is the base URL plus its file name. A macOS `.app` is archived into `<name>.app.tar.gz` next to the manifest (without symbolic links, and with only `Contents/MacOS` marked executable when it is unpacked), and a `--no-runtime` `.nykpak` is published for the target `nykpak`. The version and identifier come from the apps' metadata (they must agree), or from `--version` and `--app` for native builds, which carry none that the command can read. It refuses an app that was built with another update key, since the copies out there would reject the release, unless `--allow-key-change` says that is meant. The key is `--key <file>`, else `$NEYUKI_UPDATE_KEY`, else the default file. Upload the artifacts first and the manifest last, so no app sees a release before its files are there. The manifest looks like this:
+
+```json
+{
+  "format": 1,
+  "app": "com.example.notes",
+  "version": "1.4.0",
+  "notes": "Faster search.",
+  "targets": {
+    "x86_64-linux": {
+      "url": "https://example.com/notes/1.4.0/notes-linux",
+      "size": 31457280,
+      "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "signature": "base64 of the 64-byte Ed25519 signature"
+    }
+  }
+}
+```
+
+Each signature covers this message, one line each, so a release cannot be moved to another app, version or platform, swapped for other bytes or given other notes without failing to verify (the URL is left out so files can move to a mirror):
+
+```text
+neyuki-update-v1
+app: com.example.notes
+version: 1.4.0
+target: x86_64-linux
+size: 31457280
+sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+notes-sha256: <SHA-256 of the notes in hex, or of the empty string>
+```
+
+**What an app checks.** The security of an update rests on the key, not on the server: an attacker who controls the server, the CDN or the network can withhold updates, but cannot make an app install anything that the private key did not sign. So `@neyuki/update`:
+
+- reads the manifest over HTTPS with the platform's TLS and trust store (plain `http://` only to the loopback address, for testing), at most 1 MiB of it, follows at most five redirects, never from `https://` to `http://`, and gives up when the server stops answering;
+- trusts no field of it before the signature over the release for its target verifies against the public key built into the app (strict Ed25519 verification, which also refuses non-canonical signatures and weak keys);
+- requires the signed `app` to be its own identifier, and the version to be newer than its own, so an old release signed in the past cannot be replayed to downgrade it (unless the script passes `allowDowngrade`);
+- streams the download into a new file in a private temporary directory, stops it as soon as it is larger than the signed size, and deletes it unless size and SHA-256 match;
+- checks size, SHA-256 and signature once more while copying the file next to the app, and only then renames it into place, so nothing is replaced with bytes that were not signed, and a failed update leaves the app as it was.
+
+What it cannot do is tell an app that the server is hiding a release from it, or take a leaked key back: an app trusts one key for as long as it is installed. To change keys, build a release with the new public key in `neyuki.toml`, sign it with the old key (`--key <old file> --allow-key-change`), and sign later releases with the new one. Apps older than that release only accept it, so keep it published until your users have it.
+
+A script cannot replace the built-in key (`update.check({ pubkey = ... })` is an error in a built app). Under `neyuki run`, which has no app, it passes the URL, key, identifier and version itself, as the tests do. The release notes are signed too, so they can be shown as they are, but they are text from your server: show them as text, not as markup.
+
+**How the app is replaced.** On Linux and macOS the new executable is renamed over the old one, which is atomic; the running process keeps executing the old file (and reading its bundle, which it holds open) until it restarts. Windows cannot replace or delete a running `.exe`, but it can rename one: the old file becomes `<name>.update-old`, the new one takes its name (the old one comes back if that fails), and the leftover is deleted the next time the app loads `@neyuki/update`. A machine that loses power between those two renames is left with the old version under the `.update-old` name; renaming it back repairs the app. A macOS `.app` built by `neyuki build` is replaced whole: the archive is unpacked next to it, the two bundles are exchanged in one step (or renamed as on Windows where the file system cannot do that) and the old one is deleted, so the bundle's signature and `Info.plist` stay the publisher's. An app installed somewhere its user cannot write (`/Applications` for another user, `Program Files`, `/usr/bin`) cannot replace itself, and `install` says so. `update.restart()` then starts the new version: on Unix it replaces the process (`exec`), on Windows it starts the new one and exits.
+
+**Apps without a runtime.** A `--no-runtime` app updates its `.nykpak`, which runs on any platform, so one release (target `nykpak`) serves every platform; `restart` runs it again on the same installed Neyuki. Neyuki itself is not updated, and a release that needs a newer Neyuki says so when it starts, as any `.nykpak` does (see [Building apps](#building-apps)).
+
+**Native builds.** `neyuki build --native` embeds the `[app.update]` URL and key, the `[package]` version and the identifier when `neyuki.toml` has that section, and the executable replaces itself as above. Native builds are plain executables, never `.app` bundles, so they install only single-file updates. Without `[app.update]`, `update.check` needs `url`, `pubkey`, `app` and `version` in its options.
 
 ### Debugging
 

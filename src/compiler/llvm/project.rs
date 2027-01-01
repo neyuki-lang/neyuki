@@ -59,7 +59,7 @@ pub const RUNTIME_LIBRARIES: &[&str] = &[
 /// The bundled `lib/*.nyk` modules a native build compiles in: those whose
 /// natives `libnyk_rt` has.
 pub const BUNDLED_IN_NATIVE: &[&str] = &[
-    "io", "fs", "net", "crypto", "http", "toml", "csv", "yaml", "ffi",
+    "io", "fs", "net", "crypto", "http", "toml", "csv", "yaml", "ffi", "update",
 ];
 
 /// One module of a project, compiled.

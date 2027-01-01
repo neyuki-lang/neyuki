@@ -260,12 +260,14 @@ pub fn build(options: &BuildOptions) -> Result<BuildReport, String> {
         .or_else(|| app.icon.as_ref().map(|icon| project.root.join(icon)));
 
     check_entry(&project)?;
+    let update = update_meta(&app.update)?;
 
     if options.no_runtime {
         if options.runtime.is_some() {
             return Err("--runtime and --no-runtime cannot be used together".to_string());
         }
         let mut meta = app_meta(&name, &version, &identifier, &project.entry, console);
+        meta.extend(update);
         meta.insert("runtime".to_string(), super::EXTERNAL_RUNTIME.to_string());
         let packages = package_specs(&project.manifest);
         if !packages.is_empty() {
@@ -297,7 +299,8 @@ pub fn build(options: &BuildOptions) -> Result<BuildReport, String> {
         Packages::Bundle(targets.as_deref()),
     )?;
 
-    let meta = app_meta(&name, &version, &identifier, &project.entry, console);
+    let mut meta = app_meta(&name, &version, &identifier, &project.entry, console);
+    meta.extend(update);
     let payload = pack_files(&meta, &files)?;
 
     let icon = match &icon_path {
@@ -381,6 +384,99 @@ fn app_meta(
     meta
 }
 
+/// The bundle metadata for `[app.update]`: `update.url` and `update.pubkey`,
+/// which `@neyuki/update` checks against. Both must be set, and valid, or
+/// neither.
+pub(crate) fn update_meta(
+    update: &crate::pkg::UpdateManifest,
+) -> Result<Vec<(String, String)>, String> {
+    let (url, pubkey) = match (&update.url, &update.pubkey) {
+        (None, None) => return Ok(Vec::new()),
+        (Some(url), Some(pubkey)) => (url, pubkey),
+        _ => {
+            return Err(
+                "[app.update] needs both `url` and `pubkey` (run `neyuki update keygen` for a key)"
+                    .to_string(),
+            );
+        }
+    };
+    super::updater::check_url(url).map_err(|err| format!("[app.update] url: {}", err))?;
+    let key = super::updater::parse_public_key(pubkey)
+        .map_err(|err| format!("[app.update] pubkey: {}", err))?;
+    Ok(vec![
+        ("update.url".to_string(), url.clone()),
+        (
+            "update.pubkey".to_string(),
+            super::updater::public_key_text(&key),
+        ),
+    ])
+}
+
+/// Refuses to bundle `data` when it holds the private half of the update key
+/// `pubkey`: everyone who has the app could sign updates for it.
+pub(crate) fn refuse_update_key(
+    path: &str,
+    data: &[u8],
+    pubkey: Option<&str>,
+) -> Result<(), String> {
+    const BEGIN: &[u8] = b"-----BEGIN PRIVATE KEY-----";
+    const END: &[u8] = b"-----END PRIVATE KEY-----";
+    let Some(pubkey) = pubkey else {
+        return Ok(());
+    };
+    for start in memchr::memmem::find_iter(data, BEGIN) {
+        let block = &data[start..];
+        let Some(end) = memchr::memmem::find(block, END) else {
+            break;
+        };
+        let is_key = std::str::from_utf8(&block[..end + END.len()])
+            .ok()
+            .and_then(|pem| super::updater::parse_private_key(pem).ok())
+            .is_some_and(|key| super::updater::public_key_text(&key.verifying_key()) == pubkey);
+        if is_key {
+            return Err(format!(
+                "{} contains the private key of [app.update], which must not be in the app: \
+                 anyone who has it can sign updates. Move it out of the project.",
+                path
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What `neyuki build --native` embeds for `@neyuki/update` (see
+/// `__nyk_app_meta`): nothing without `[app.update]` in the project's
+/// neyuki.toml, else its URL and key with the version and identifier a
+/// `neyuki build` of the project would have.
+pub(crate) fn native_app_meta(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let manifest_path = root.join("neyuki.toml");
+    if !manifest_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|err| format!("cannot read {}: {}", manifest_path.display(), err))?;
+    let manifest = PackageManifest::parse(&text)
+        .map_err(|err| format!("{}: {}", manifest_path.display(), err))?;
+    let mut meta = update_meta(&manifest.app.update)?;
+    if meta.is_empty() {
+        return Ok(meta);
+    }
+    let name = manifest
+        .app
+        .name
+        .clone()
+        .unwrap_or_else(|| manifest.name.clone());
+    let identifier = manifest
+        .app
+        .identifier
+        .clone()
+        .unwrap_or_else(|| format!("app.neyuki.{}", slug(&name)));
+    meta.push(("name".to_string(), name));
+    meta.push(("version".to_string(), manifest.version.to_string()));
+    meta.push(("identifier".to_string(), identifier));
+    Ok(meta)
+}
+
 /// Reads `files` from disk and packs them with `meta`.
 fn pack_files(
     meta: &BTreeMap<String, String>,
@@ -397,6 +493,11 @@ fn pack_files(
     for (bundle_path, disk_path) in files {
         let data = fs::read(disk_path)
             .map_err(|err| format!("cannot read {}: {}", disk_path.display(), err))?;
+        refuse_update_key(
+            &disk_path.display().to_string(),
+            &data,
+            meta.get("update.pubkey").map(String::as_str),
+        )?;
         contents.push((bundle_path.clone(), data));
     }
     bundle::pack(meta, &contents)

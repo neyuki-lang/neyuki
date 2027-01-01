@@ -2370,7 +2370,8 @@ end
         // needs one, so what its page documents is not compared with the
         // runtime here.
         let headless = [
-            "crypto", "csv", "fs", "http", "io", "log", "net", "profile", "test", "toml", "yaml",
+            "crypto", "csv", "fs", "http", "io", "log", "net", "profile", "test", "toml", "update",
+            "yaml",
         ];
         let modules: HashMap<&str, Value> = headless
             .iter()

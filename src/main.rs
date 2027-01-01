@@ -69,6 +69,7 @@ Commands:
   target add <triple>...  Download the runtime library `build --native --target`
                           needs for another platform (target list: which)
   unpack <app> [-o dir]   Extract a built app's scripts and assets
+  update <command>        Sign app updates: keygen, pubkey, manifest
   test [filter|path...]   Run .nyk test scripts (default: tests/)
   repl                    Start an interactive session
   pkg <command>           Manage packages
@@ -217,6 +218,11 @@ fn run_cli() {
             } else {
                 eprintln!("build error: {}", err);
             }
+            process::exit(1);
+        }
+    } else if action == "update" {
+        if let Err(err) = app::update_cli::run_cli(&args[2..]) {
+            eprintln!("{}", err);
             process::exit(1);
         }
     } else if action == "target" {
@@ -815,5 +821,49 @@ mod cli_tests {
                 .is_ok()
         );
         assert!(parsed.permissions.check_net("https://evil.com").is_err());
+    }
+
+    /// `update.restart` passes a script's permissions and limits on with
+    /// these flags, so they must come back as they were.
+    #[test]
+    fn test_permissions_and_limits_survive_as_flags() {
+        use vm::PermissionScope::{AllowAll, AllowList};
+        let list = |items: &[&str]| AllowList(items.iter().map(|s| s.to_string()).collect());
+        for permissions in [
+            vm::Permissions::allow_all(),
+            vm::Permissions::deny_all(),
+            vm::Permissions::deny_all()
+                .with_read(AllowAll)
+                .with_net(list(&["example.com:443", "localhost"]))
+                .with_run(list(&["/opt/My App/run"])),
+            vm::Permissions::allow_all().with_ffi(vm::PermissionScope::DenyAll),
+        ] {
+            let mut args = permissions.to_flags().unwrap();
+            args.extend(["--".to_string(), "app.nykpak".to_string()]);
+            assert_eq!(parse_run_args(&args).unwrap().permissions, permissions);
+        }
+        // An empty list must not turn into an unrestricted flag.
+        let nothing = vm::Permissions::deny_all().with_write(list(&[]));
+        assert_eq!(nothing.to_flags().unwrap(), ["--sandbox"]);
+        let odd = vm::Permissions::deny_all().with_write(list(&["/a,b"]));
+        assert!(odd.to_flags().is_err());
+
+        let mut limits = vm::ExecutionLimits::new()
+            .with_instruction_budget(500)
+            .with_heap_limit(4096)
+            .with_timeout(std::time::Duration::from_secs(60));
+        limits.instructions_executed = 200;
+        let mut args = limits.to_flags();
+        args.push("app.nykpak".to_string());
+        let parsed = parse_run_args(&args).unwrap().limits;
+        assert_eq!(parsed.instruction_budget, Some(300));
+        assert_eq!(parsed.heap_limit_bytes, Some(4096));
+        assert!(
+            parsed.deadline
+                <= limits
+                    .deadline
+                    .map(|d| d + std::time::Duration::from_secs(1))
+        );
+        assert!(vm::ExecutionLimits::new().to_flags().is_empty());
     }
 }

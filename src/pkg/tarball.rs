@@ -124,13 +124,21 @@ fn field_str(field: &[u8]) -> Result<String, String> {
 
 /// The files in a `.tgz`, as `(path, contents)`, after the checks above.
 pub fn unpack_to_memory(archive: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut decoder = GzDecoder::new(archive).take(MAX_UNPACKED + 1);
+    unpack_to_memory_up_to(archive, MAX_UNPACKED)
+}
+
+/// [`unpack_to_memory`] with another limit than [`MAX_UNPACKED`].
+pub fn unpack_to_memory_up_to(archive: &[u8], max: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut decoder = GzDecoder::new(archive).take(max + 1);
     let mut tar = Vec::new();
     decoder
         .read_to_end(&mut tar)
         .map_err(|e| format!("the package archive is not valid gzip: {}", e))?;
-    if tar.len() as u64 > MAX_UNPACKED {
-        return Err("the package unpacks to more than 200 MB".to_string());
+    if tar.len() as u64 > max {
+        return Err(format!(
+            "the package unpacks to more than {} MB",
+            max / (1024 * 1024)
+        ));
     }
 
     let mut files = Vec::new();
@@ -197,7 +205,12 @@ pub fn unpack_to_memory(archive: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String
 
 /// Unpacks a `.tgz` into `dest`, which must not exist yet.
 pub fn unpack(archive: &[u8], dest: &Path) -> Result<(), String> {
-    let files = unpack_to_memory(archive)?;
+    unpack_up_to(archive, dest, MAX_UNPACKED)
+}
+
+/// [`unpack`] with another limit than [`MAX_UNPACKED`].
+pub fn unpack_up_to(archive: &[u8], dest: &Path, max: u64) -> Result<(), String> {
+    let files = unpack_to_memory_up_to(archive, max)?;
     fs::create_dir_all(dest).map_err(|e| format!("cannot create {}: {}", dest.display(), e))?;
     for (path, contents) in files {
         let target = dest.join(&path);

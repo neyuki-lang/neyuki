@@ -89,6 +89,41 @@ impl Permissions {
         *self != Self::allow_all()
     }
 
+    /// The `neyuki run` options that give another process these permissions.
+    pub fn to_flags(&self) -> Result<Vec<String>, String> {
+        if !self.is_sandboxed() {
+            return Ok(Vec::new());
+        }
+        let mut flags = vec!["--sandbox".to_string()];
+        for (name, scope) in [
+            ("read", &self.read),
+            ("write", &self.write),
+            ("net", &self.net),
+            ("run", &self.run),
+            ("env", &self.env),
+            ("ffi", &self.ffi),
+        ] {
+            match scope {
+                PermissionScope::DenyAll => {}
+                PermissionScope::AllowAll => flags.push(format!("--allow-{}", name)),
+                PermissionScope::AllowList(items) => {
+                    if let Some(item) = items.iter().find(|i| i.is_empty() || i.contains(',')) {
+                        return Err(format!(
+                            "cannot pass the {} permission for '{}' on to another process",
+                            name, item
+                        ));
+                    }
+                    // An empty list allows nothing, but an empty value would
+                    // allow everything.
+                    if !items.is_empty() {
+                        flags.push(format!("--allow-{}={}", name, items.join(",")));
+                    }
+                }
+            }
+        }
+        Ok(flags)
+    }
+
     /// Checks whether accessing the OS secret store (`os.protect` / `os.unprotect`)
     /// is permitted. The OS keychain / DPAPI key is shared across the user's
     /// account and cannot be scoped to a directory, so it requires unrestricted

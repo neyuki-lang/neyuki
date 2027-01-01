@@ -102,6 +102,24 @@ pub struct AppManifest {
     pub console: bool,
     pub publisher: Option<String>,
     pub copyright: Option<String>,
+    /// `[app.update]`: where the app looks for signed updates.
+    pub update: UpdateManifest,
+}
+
+/// `[app.update]`: the update manifest `@neyuki/update` checks and the
+/// public key its releases must be signed with. `neyuki build` embeds both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateManifest {
+    /// The URL of the update manifest (`latest.json`), over HTTPS.
+    pub url: Option<String>,
+    /// The base64 Ed25519 public key `neyuki update keygen` prints.
+    pub pubkey: Option<String>,
+}
+
+impl UpdateManifest {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl AppManifest {
@@ -189,6 +207,7 @@ impl PackageManifest {
                     "dev-dependencies" | "dev_dependencies" => "dev-dependencies",
                     "scripts" => "scripts",
                     "app" => "app",
+                    "app.update" => "app.update",
                     "fmt" => "fmt",
                     "check" => "check",
                     "native" | "native.targets" => {
@@ -268,6 +287,14 @@ impl PackageManifest {
                         _ => {}
                     }
                 }
+                "app.update" => {
+                    let update = &mut manifest.app.update;
+                    match key {
+                        "url" => update.url = Some(val.to_string()),
+                        "pubkey" => update.pubkey = Some(val.to_string()),
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -343,6 +370,15 @@ impl PackageManifest {
                 out.push_str("console = true\n");
             }
             out.push('\n');
+            if !app.update.is_empty() {
+                out.push_str("[app.update]\n");
+                for (key, value) in [("url", &app.update.url), ("pubkey", &app.update.pubkey)] {
+                    if let Some(value) = value {
+                        out.push_str(&format!("{} = \"{}\"\n", key, value));
+                    }
+                }
+                out.push('\n');
+            }
         }
 
         if let Some(style) = self.fmt.block_style {
@@ -381,6 +417,36 @@ mod fmt_tests {
     fn fmt_unknown_block_style_is_an_error() {
         let err = PackageManifest::parse("[fmt]\nblock_style = \"curly\"\n").unwrap_err();
         assert!(err.contains("curly") && err.contains("then-end"), "{}", err);
+    }
+}
+
+#[cfg(test)]
+mod app_update_tests {
+    use super::*;
+
+    #[test]
+    fn app_update_is_read_and_written() {
+        let text = "[app]\nname = \"Notes\"\n\n[app.update]\n\
+                    url = \"https://example.com/latest.json\"\n\
+                    pubkey = \"q83vEjRWeJA=\"\n";
+        let manifest = PackageManifest::parse(text).unwrap();
+        assert_eq!(manifest.app.name.as_deref(), Some("Notes"));
+        let update = &manifest.app.update;
+        assert_eq!(
+            update.url.as_deref(),
+            Some("https://example.com/latest.json")
+        );
+        // Base64 padding survives the `key = value` split.
+        assert_eq!(update.pubkey.as_deref(), Some("q83vEjRWeJA="));
+        let again = PackageManifest::parse(&manifest.serialize()).unwrap();
+        assert_eq!(again.app, manifest.app);
+        assert!(
+            PackageManifest::parse("[app]\nname = \"x\"\n")
+                .unwrap()
+                .app
+                .update
+                .is_empty()
+        );
     }
 }
 

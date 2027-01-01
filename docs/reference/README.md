@@ -36,6 +36,7 @@ Load these with `require("@neyuki/name")`.
 | [@neyuki/toml](toml.md) | Reading and writing TOML configuration files |
 | [@neyuki/yaml](yaml.md) | Reading and writing YAML 1.2 configuration files and multi-document streams |
 | [@neyuki/csv](csv.md) | Reading and writing CSV, with or without a header line |
+| [@neyuki/update](update.md) | Signed updates for built apps: checking, downloading with progress, installing and restarting |
 | [@neyuki/profile](profile.md) | Finding slow functions |
 | [@neyuki/test](test.md) | Tests with `describe`/`it`, hooks, expectations with diffs, snapshots and a summary line |
 
