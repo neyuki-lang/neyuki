@@ -9,7 +9,7 @@ use crate::compiler::thir::nodes::{
 use crate::compiler::thir::typeck::{
     TypeContext, extract_if_narrowing, infer_binary_type, infer_body_return_type, infer_call_type,
     infer_for_var_types, infer_index_type, infer_literal_type, infer_member_type, infer_table_type,
-    infer_unary_type, is_module_import_member,
+    infer_unary_type, is_module_import_member, widen_type,
 };
 use crate::sema::types::NeyukiType;
 
@@ -55,12 +55,15 @@ impl ThirLowerer {
                 initializer,
             } => {
                 let lowered_init = initializer.as_ref().map(|e| self.lower_expr(e));
-                let declared_ty = Self::parse_annotation(type_name.as_deref());
-                let effective_ty = if declared_ty != NeyukiType::Any {
-                    declared_ty
+                // Respect an explicit annotation (including `: any`), rather than
+                // letting the initializer narrow `: any` to a concrete type.
+                let effective_ty = if let Some(ann) = type_name.as_deref() {
+                    NeyukiType::parse(ann)
                 } else if let Some(init) = &lowered_init {
                     init.ty.clone()
                 } else {
+                    // Nil only until it is assigned, which code lowered
+                    // before the assignment may run after.
                     NeyukiType::Any
                 };
                 let bkind = if *is_global {
@@ -71,6 +74,9 @@ impl ThirLowerer {
                 let binding =
                     self.ctx
                         .alloc_binding(name.clone(), bkind, *is_const, effective_ty.clone());
+                if type_name.is_some() {
+                    self.ctx.declare_type(binding, effective_ty.clone());
+                }
                 ThirStmtKind::Local {
                     binding,
                     name: name.clone(),
@@ -114,7 +120,7 @@ impl ThirLowerer {
                     binding: Some(id), ..
                 } = &lowered_target
                 {
-                    self.ctx.refine_binding_type(*id, lowered_val.ty.clone());
+                    self.ctx.widen_binding_type(*id, lowered_val.ty.clone());
                 }
                 ThirStmtKind::Assign {
                     target: lowered_target,
@@ -126,12 +132,27 @@ impl ThirLowerer {
                     values.iter().map(|v| self.lower_expr(v)).collect();
                 let lowered_targets: Vec<ThirLValue> =
                     targets.iter().map(|t| self.lower_lvalue(t)).collect();
-                for (t, v) in lowered_targets.iter().zip(lowered_vals.iter()) {
+                let trailing_multi = lowered_vals.last().is_some_and(|e| {
+                    matches!(
+                        e.kind,
+                        ThirExprKind::Call { .. }
+                            | ThirExprKind::MethodCall { .. }
+                            | ThirExprKind::Vararg
+                    )
+                });
+                for (idx, t) in lowered_targets.iter().enumerate() {
                     if let ThirLValue::Variable {
                         binding: Some(id), ..
                     } = t
                     {
-                        self.ctx.refine_binding_type(*id, v.ty.clone());
+                        let val_ty = if let Some(v) = lowered_vals.get(idx) {
+                            v.ty.clone()
+                        } else if trailing_multi {
+                            NeyukiType::Any
+                        } else {
+                            NeyukiType::Nil
+                        };
+                        self.ctx.widen_binding_type(*id, val_ty);
                     }
                 }
                 ThirStmtKind::AssignMany {
@@ -222,15 +243,20 @@ impl ThirLowerer {
                 let saved_then = narrowing.then_branch.and_then(|(id, narrowed)| {
                     let prev = self.ctx.bindings.get(id.0 as usize).map(|b| b.ty.clone())?;
                     if narrowed != NeyukiType::Any && narrowed != prev {
-                        self.ctx.bindings[id.0 as usize].ty = narrowed;
-                        Some((id, prev))
+                        self.ctx.bindings[id.0 as usize].ty = narrowed.clone();
+                        Some((id, prev, narrowed))
                     } else {
                         None
                     }
                 });
                 let then_b = self.lower_block(then_branch);
-                if let Some((id, prev)) = saved_then {
-                    self.ctx.bindings[id.0 as usize].ty = prev;
+                if let Some((id, prev, narrowed)) = saved_then {
+                    let after = self.ctx.bindings[id.0 as usize].ty.clone();
+                    self.ctx.bindings[id.0 as usize].ty = if after == narrowed {
+                        prev
+                    } else {
+                        widen_type(&prev, &after)
+                    };
                 }
                 self.ctx.exit_scope();
 
@@ -239,15 +265,20 @@ impl ThirLowerer {
                     let saved_else = narrowing.else_branch.and_then(|(id, narrowed)| {
                         let prev = self.ctx.bindings.get(id.0 as usize).map(|b| b.ty.clone())?;
                         if narrowed != NeyukiType::Any && narrowed != prev {
-                            self.ctx.bindings[id.0 as usize].ty = narrowed;
-                            Some((id, prev))
+                            self.ctx.bindings[id.0 as usize].ty = narrowed.clone();
+                            Some((id, prev, narrowed))
                         } else {
                             None
                         }
                     });
                     let lb = self.lower_block(b);
-                    if let Some((id, prev)) = saved_else {
-                        self.ctx.bindings[id.0 as usize].ty = prev;
+                    if let Some((id, prev, narrowed)) = saved_else {
+                        let after = self.ctx.bindings[id.0 as usize].ty.clone();
+                        self.ctx.bindings[id.0 as usize].ty = if after == narrowed {
+                            prev
+                        } else {
+                            widen_type(&prev, &after)
+                        };
                     }
                     self.ctx.exit_scope();
                     lb
@@ -290,6 +321,8 @@ impl ThirLowerer {
                 let l_step = self.lower_expr(step);
                 let loop_ty = if l_start.ty == NeyukiType::Int && l_step.ty == NeyukiType::Int {
                     NeyukiType::Int
+                } else if l_start.ty == NeyukiType::Float || l_step.ty == NeyukiType::Float {
+                    NeyukiType::Float
                 } else {
                     NeyukiType::Number
                 };
@@ -363,10 +396,13 @@ impl ThirLowerer {
             let binding = if p.variadic {
                 None
             } else {
-                Some(
+                let id =
                     self.ctx
-                        .alloc_binding(p.name.clone(), BindingKind::Param, false, ty.clone()),
-                )
+                        .alloc_binding(p.name.clone(), BindingKind::Param, false, ty.clone());
+                if p.type_name.is_some() {
+                    self.ctx.declare_type(id, ty.clone());
+                }
+                Some(id)
             };
             thir_params.push(ThirParam {
                 binding,

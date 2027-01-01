@@ -21,6 +21,8 @@ pub(crate) struct TypeContext {
     pub(crate) bindings: Vec<VarBinding>,
     pub(crate) scopes: Vec<ScopeFrame>,
     pub(crate) fn_frames: Vec<FnCaptureFrame>,
+    /// The types of the bindings declared with an annotation.
+    declared: HashMap<BindingId, NeyukiType>,
 }
 
 impl TypeContext {
@@ -31,6 +33,7 @@ impl TypeContext {
                 locals: HashMap::new(),
             }],
             fn_frames: Vec::new(),
+            declared: HashMap::new(),
         }
     }
 
@@ -107,13 +110,160 @@ impl TypeContext {
         (None, NeyukiType::Any)
     }
 
-    pub(crate) fn refine_binding_type(&mut self, id: BindingId, ty: NeyukiType) {
-        if let Some(binding) = self.bindings.get_mut(id.0 as usize)
-            && binding.ty == NeyukiType::Any
-            && ty != NeyukiType::Any
-        {
-            binding.ty = ty;
+    /// Notes that `id` was declared with the type `ty`, which it keeps
+    /// whatever is assigned to it.
+    pub(crate) fn declare_type(&mut self, id: BindingId, ty: NeyukiType) {
+        self.declared.insert(id, ty);
+    }
+
+    /// Updates the type of `id` for an assignment of a `ty`. A declared type
+    /// stays, but the assignment ends any narrowing of it by a condition.
+    pub(crate) fn widen_binding_type(&mut self, id: BindingId, ty: NeyukiType) {
+        if let Some(binding) = self.bindings.get_mut(id.0 as usize) {
+            binding.ty = match self.declared.get(&id) {
+                Some(declared) => declared.clone(),
+                None => widen_type(&binding.ty, &ty),
+            };
         }
+    }
+}
+
+/// Joins two types, for a binding that holds a value of either.
+///
+/// The result is a flat union with at most one number, table and function
+/// type: two that differ become `number`, `table` and a function of any
+/// signature. Keeping both instead would double the type on every
+/// `list = { next = list }`, since the new table type contains the old one.
+pub(crate) fn widen_type(current: &NeyukiType, incoming: &NeyukiType) -> NeyukiType {
+    if current == incoming {
+        return current.clone();
+    }
+    let mut variants = Vec::new();
+    let mut nil = false;
+    if !add_variants(current, &mut variants, &mut nil)
+        || !add_variants(incoming, &mut variants, &mut nil)
+    {
+        return NeyukiType::Any;
+    }
+    let joined = match variants.len() {
+        0 if nil => return NeyukiType::Nil,
+        0 => return NeyukiType::Never,
+        1 => variants.pop().expect("checked: one variant"),
+        _ => NeyukiType::Union(variants),
+    };
+    if nil {
+        NeyukiType::Optional(Box::new(joined))
+    } else {
+        joined
+    }
+}
+
+/// Adds the alternatives of `ty` to `variants`, merging those of the same
+/// kind, and notes in `nil` whether it can be nil. False if `ty` can be
+/// anything.
+fn add_variants(ty: &NeyukiType, variants: &mut Vec<NeyukiType>, nil: &mut bool) -> bool {
+    match ty {
+        NeyukiType::Any => return false,
+        NeyukiType::Never => {}
+        NeyukiType::Nil => *nil = true,
+        NeyukiType::Optional(inner) => {
+            *nil = true;
+            return add_variants(inner, variants, nil);
+        }
+        NeyukiType::Union(parts) => {
+            return parts.iter().all(|p| add_variants(p, variants, nil));
+        }
+        _ => {
+            let merged = variants.iter_mut().find_map(|v| {
+                if v == ty {
+                    Some((v, None))
+                } else if is_numeric(v) && is_numeric(ty) {
+                    Some((v, Some(NeyukiType::Number)))
+                } else if is_table(v) && is_table(ty) {
+                    Some((v, Some(NeyukiType::Table)))
+                } else if is_function(v) && is_function(ty) {
+                    Some((
+                        v,
+                        Some(NeyukiType::Function {
+                            params: Vec::new(),
+                            return_type: Box::new(NeyukiType::Any),
+                            is_vararg: true,
+                        }),
+                    ))
+                } else {
+                    None
+                }
+            });
+            match merged {
+                Some((v, Some(joined))) => *v = joined,
+                Some((_, None)) => {}
+                None => variants.push(ty.clone()),
+            }
+        }
+    }
+    true
+}
+
+fn is_table(ty: &NeyukiType) -> bool {
+    matches!(
+        ty,
+        NeyukiType::Table
+            | NeyukiType::Array(_)
+            | NeyukiType::Record(_)
+            | NeyukiType::TableMap { .. }
+    )
+}
+
+fn is_function(ty: &NeyukiType) -> bool {
+    matches!(ty, NeyukiType::Function { .. })
+}
+
+fn is_numeric(ty: &NeyukiType) -> bool {
+    matches!(ty, NeyukiType::Int | NeyukiType::Float | NeyukiType::Number)
+}
+
+/// False only for types that can never hold a table value at runtime (and
+/// therefore can never trigger table metamethods such as `__concat`).
+fn can_be_table(ty: &NeyukiType) -> bool {
+    match ty {
+        NeyukiType::Never
+        | NeyukiType::Nil
+        | NeyukiType::Boolean
+        | NeyukiType::Int
+        | NeyukiType::Float
+        | NeyukiType::Number
+        | NeyukiType::String
+        | NeyukiType::Buffer
+        | NeyukiType::Thread
+        | NeyukiType::Function { .. } => false,
+        NeyukiType::Optional(inner) => can_be_table(inner),
+        NeyukiType::Union(parts) => parts.iter().any(can_be_table),
+        NeyukiType::Any
+        | NeyukiType::Table
+        | NeyukiType::Array(_)
+        | NeyukiType::Record(_)
+        | NeyukiType::TableMap { .. }
+        | NeyukiType::Custom(_)
+        | NeyukiType::TypeVar(_)
+        | NeyukiType::Generic { .. } => true,
+    }
+}
+
+/// Returns `Some(true)` if `expr` is a constant integer literal >= 0,
+/// `Some(false)` if it is a constant integer literal < 0, and `None` otherwise.
+fn const_int_non_negative(expr: &ThirExpr) -> Option<bool> {
+    use num_bigint::Sign;
+    match &expr.kind {
+        ThirExprKind::Literal(Literal::Int(n)) => Some(n.sign() != Sign::Minus),
+        ThirExprKind::Unary {
+            op: UnOp::Neg,
+            expr: inner,
+        } => match &inner.kind {
+            ThirExprKind::Literal(Literal::Int(n)) => Some(n.sign() != Sign::Plus),
+            _ => None,
+        },
+        ThirExprKind::Paren(inner) => const_int_non_negative(inner),
+        _ => None,
     }
 }
 
@@ -130,12 +280,16 @@ pub(crate) fn infer_literal_type(lit: &Literal) -> NeyukiType {
 pub(crate) fn infer_unary_type(op: UnOp, inner: &ThirExpr) -> NeyukiType {
     match op {
         UnOp::Not => NeyukiType::Boolean,
-        UnOp::Len | UnOp::BitNot => NeyukiType::Int,
+        UnOp::BitNot => NeyukiType::Int,
+        UnOp::Len => match inner.ty {
+            NeyukiType::String | NeyukiType::Buffer => NeyukiType::Int,
+            _ => NeyukiType::Any,
+        },
         UnOp::Neg => match inner.ty {
             NeyukiType::Int => NeyukiType::Int,
             NeyukiType::Float => NeyukiType::Float,
             NeyukiType::Number => NeyukiType::Number,
-            _ => NeyukiType::Number,
+            _ => NeyukiType::Any,
         },
     }
 }
@@ -145,7 +299,13 @@ pub(crate) fn infer_binary_type(op: BinOp, left: &ThirExpr, right: &ThirExpr) ->
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
             NeyukiType::Boolean
         }
-        BinOp::Concat => NeyukiType::String,
+        BinOp::Concat => {
+            if !can_be_table(&left.ty) && !can_be_table(&right.ty) {
+                NeyukiType::String
+            } else {
+                NeyukiType::Any
+            }
+        }
         BinOp::Coalesce => left.ty.narrow_non_nil().lub(&right.ty),
         BinOp::And => {
             if !can_be_falsy(&left.ty) {
@@ -154,23 +314,53 @@ pub(crate) fn infer_binary_type(op: BinOp, left: &ThirExpr, right: &ThirExpr) ->
                 left.ty.lub(&right.ty)
             }
         }
-        BinOp::Or => left.ty.lub(&right.ty),
+        BinOp::Or => left.ty.narrow_truthy().lub(&right.ty),
         BinOp::BitAnd
         | BinOp::BitOr
         | BinOp::BitXor
         | BinOp::Shl
         | BinOp::Shr
         | BinOp::LShl
-        | BinOp::LShr
-        | BinOp::IDiv
-        | BinOp::Mod => NeyukiType::Int,
-        BinOp::Div => NeyukiType::Float,
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Pow => {
-            if left.ty == NeyukiType::Any || right.ty == NeyukiType::Any {
+        | BinOp::LShr => NeyukiType::Int,
+        BinOp::IDiv | BinOp::Mod => {
+            if left.ty == NeyukiType::Int && right.ty == NeyukiType::Int {
+                NeyukiType::Int
+            } else if left.ty == NeyukiType::Float || right.ty == NeyukiType::Float {
+                NeyukiType::Float
+            } else {
+                NeyukiType::Number
+            }
+        }
+        BinOp::Div => {
+            if is_numeric(&left.ty) && is_numeric(&right.ty) {
+                NeyukiType::Float
+            } else {
+                NeyukiType::Any
+            }
+        }
+        BinOp::Add | BinOp::Sub | BinOp::Mul => {
+            if !is_numeric(&left.ty) || !is_numeric(&right.ty) {
                 NeyukiType::Any
             } else if left.ty == NeyukiType::Int && right.ty == NeyukiType::Int {
                 NeyukiType::Int
             } else if left.ty == NeyukiType::Float || right.ty == NeyukiType::Float {
+                NeyukiType::Float
+            } else {
+                NeyukiType::Number
+            }
+        }
+        BinOp::Pow => {
+            if !is_numeric(&left.ty) || !is_numeric(&right.ty) {
+                NeyukiType::Any
+            } else if left.ty == NeyukiType::Float || right.ty == NeyukiType::Float {
+                NeyukiType::Float
+            } else if left.ty == NeyukiType::Int && right.ty == NeyukiType::Int {
+                match const_int_non_negative(right) {
+                    Some(true) => NeyukiType::Int,
+                    Some(false) => NeyukiType::Float,
+                    None => NeyukiType::Number,
+                }
+            } else if const_int_non_negative(right) == Some(false) {
                 NeyukiType::Float
             } else {
                 NeyukiType::Number
@@ -417,7 +607,27 @@ pub(crate) fn infer_body_return_type(
     for stmt in stmts {
         collect_return_type(stmt, &mut acc, &mut saw_return);
     }
-    if saw_return { acc } else { NeyukiType::Nil }
+    if !saw_return {
+        NeyukiType::Nil
+    } else if !definitely_returns(stmts) {
+        widen_type(&acc, &NeyukiType::Nil)
+    } else {
+        acc
+    }
+}
+
+fn definitely_returns(stmts: &[crate::compiler::thir::nodes::ThirStmt]) -> bool {
+    use crate::compiler::thir::nodes::ThirStmtKind;
+    stmts.iter().any(|stmt| match &stmt.kind {
+        ThirStmtKind::Return(_) => true,
+        ThirStmtKind::Block(body) => definitely_returns(body),
+        ThirStmtKind::If {
+            then_branch,
+            else_branch: Some(else_branch),
+            ..
+        } => definitely_returns(then_branch) && definitely_returns(else_branch),
+        _ => false,
+    })
 }
 
 fn collect_return_type(
