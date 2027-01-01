@@ -193,7 +193,7 @@ Paths in `require` may not contain `..` or be absolute.
 Packages are published to [neyuki.cc/packages](https://neyuki.cc/packages) under their author's username or an organization, as `@user/package` or `@org/package`. A published version never changes; its owners can only yank it, which hides it from new installs while lockfiles that already name it keep working.
 
 ```text
-neyuki pkg init [name]              create neyuki.toml (entry = "init.nyk")
+neyuki pkg init [name]              create a project in this directory
 neyuki pkg add <pkg>[@req] ...      add dependencies and install them
 neyuki pkg remove <pkg> ...         remove dependencies
 neyuki pkg install [--frozen]       install what neyuki.toml and neyuki.lock list
@@ -214,6 +214,8 @@ neyuki pkg org add <org> <user> [--owner]
 neyuki pkg org remove <org> <user>  remove a member, or leave
 neyuki pkg org role <org> <user> <owner|member>
 ```
+
+`init` writes `neyuki.toml`, a starter `init.nyk`, a `.gitignore` (installed packages and build output; commit `neyuki.lock`) and a `.neyukiignore` that keeps build output out of `publish`. Files that already exist are left as they are, and a directory with a `main.nyk` but no `init.nyk` gets `entry = "main.nyk"`. It fails when there is already a `neyuki.toml`.
 
 Dependencies go in `neyuki.toml` with quoted keys, and requirements use `^`, `~`, `=`, `>`, `>=`, `<`, `<=`, `*` or a comma-separated range such as `">=1.2, <2"`. A bare version means `^`. A prerelease only matches a requirement that names a prerelease of the same version.
 
