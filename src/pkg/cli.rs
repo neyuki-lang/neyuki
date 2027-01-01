@@ -84,7 +84,9 @@ fn print_pkg_help() {
     println!("Neyuki package manager");
     println!("Usage: neyuki pkg <command> [args]\n");
     println!("Projects:");
-    println!("  init [name]                 Create a neyuki.toml here");
+    println!(
+        "  init [name]                 Create a project here: neyuki.toml, init.nyk, .gitignore"
+    );
     println!("  add <pkg>[@req] ...         Add dependencies and install them");
     println!("  remove <pkg> ...            Remove dependencies");
     println!("  install [--frozen]          Install what neyuki.toml and neyuki.lock list");
@@ -174,20 +176,64 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
+/// The `.gitignore` of a new project. `neyuki.lock` is left out on purpose:
+/// it belongs in the repository.
+const GITIGNORE: &str = "\
+# Installed by `neyuki pkg install` from neyuki.lock
+/neyuki_packages/
+
+# Written by `neyuki build` and `neyuki compile`
+/dist/
+*.nykb
+*.nykpak
+";
+
+/// What `neyuki pkg publish` leaves out of a new project, besides what it
+/// always skips.
+const NEYUKIIGNORE: &str = "\
+# Files `neyuki pkg publish` leaves out, one glob per line
+/dist/
+*.nykb
+*.nykpak
+";
+
+const STARTER_ENTRY: &str = "print(\"Hello from Neyuki!\")\n";
+
 fn init_project(name: Option<&str>) -> Result<(), String> {
-    let manifest_path = Path::new(MANIFEST);
+    let dir =
+        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {}", e))?;
+    init_project_in(&dir, name)
+}
+
+/// Creates `neyuki.toml` in `dir`, and the other files of a new project
+/// where they do not exist yet.
+fn init_project_in(dir: &Path, name: Option<&str>) -> Result<(), String> {
+    let manifest_path = dir.join(MANIFEST);
     if manifest_path.exists() {
         return Err(format!("{} already exists here", MANIFEST));
     }
-    let fallback = std::env::current_dir()
-        .ok()
-        .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().to_lowercase()))
+    let fallback = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_else(|| "my_project".to_string());
     let name = name.map(str::to_string).unwrap_or(fallback);
     let mut manifest = PackageManifest::new(&name, Version::new(0, 1, 0));
-    manifest.entry = "init.nyk".to_string();
-    write_manifest(manifest_path, &manifest)?;
+    // A script that is already the program stays the entry.
+    let has_main = dir.join("main.nyk").is_file() && !dir.join("init.nyk").exists();
+    manifest.entry = if has_main { "main.nyk" } else { "init.nyk" }.to_string();
+    write_manifest(&manifest_path, &manifest)?;
     println!("Created {} for '{}'.", MANIFEST, name);
+    for (file, text) in [
+        (manifest.entry.as_str(), STARTER_ENTRY),
+        (".gitignore", GITIGNORE),
+        (".neyukiignore", NEYUKIIGNORE),
+    ] {
+        if write_new(&dir.join(file), text)? {
+            println!("Created {}.", file);
+        } else {
+            println!("Kept the existing {}.", file);
+        }
+    }
     if name.parse::<PackageName>().is_err() {
         println!(
             "To publish it, set name to @<your username or organization>/{}.",
@@ -195,6 +241,20 @@ fn init_project(name: Option<&str>) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Writes `text` to a new file; false when something is already there.
+fn write_new(path: &Path, text: &str) -> Result<bool, String> {
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    match written {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("cannot write {}: {}", path.display(), e)),
+    }
 }
 
 /// Adds `specs` to the manifest, picking `^latest` when no requirement is
@@ -744,6 +804,57 @@ mod tests {
 
     fn no_project() -> Result<PackageName, String> {
         Err("no project".to_string())
+    }
+
+    /// An empty directory of its own for one test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("neyuki-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn init_creates_the_project_files() {
+        let dir = scratch("init-new");
+        init_project_in(&dir, Some("@alice/demo")).unwrap();
+        let manifest = read_manifest(&dir.join(MANIFEST)).unwrap();
+        assert_eq!(manifest.name, "@alice/demo");
+        assert_eq!(manifest.entry, "init.nyk");
+        let gitignore = fs::read_to_string(dir.join(".gitignore")).unwrap();
+        assert!(gitignore.lines().any(|l| l == "/neyuki_packages/"));
+        assert!(!gitignore.lines().any(|l| l == paths::LOCKFILE));
+
+        // Build output stays out of a published package.
+        fs::create_dir_all(dir.join("dist")).unwrap();
+        for file in ["dist/demo", "init.nykb", "demo.nykpak"] {
+            fs::write(dir.join(file), "x").unwrap();
+        }
+        let files = publish::collect(&dir).unwrap();
+        let names: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names, vec!["init.nyk", "neyuki.toml"]);
+
+        let err = init_project_in(&dir, None).unwrap_err();
+        assert!(err.contains("already exists"), "{}", err);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_keeps_existing_files() {
+        let dir = scratch("init-existing");
+        fs::write(dir.join("main.nyk"), "print(1)\n").unwrap();
+        fs::write(dir.join(".gitignore"), "mine\n").unwrap();
+        init_project_in(&dir, None).unwrap();
+        let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(read("main.nyk"), "print(1)\n");
+        assert_eq!(read(".gitignore"), "mine\n");
+        assert_eq!(
+            read_manifest(&dir.join(MANIFEST)).unwrap().entry,
+            "main.nyk"
+        );
+        assert!(!dir.join("init.nyk").exists());
+        assert!(dir.join(".neyukiignore").is_file());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
