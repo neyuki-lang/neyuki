@@ -628,7 +628,8 @@ mod tests {
         fs::write(project.join("neyuki.toml"), "[package]\nname = \"p\"\n").unwrap();
         assert_eq!(
             enclosing_project(&project.join("sub").join("update.key")),
-            Some(project.join("sub").parent().unwrap().to_path_buf())
+            // Links and Windows short names in the temporary path are resolved.
+            Some(fs::canonicalize(&project).unwrap())
         );
         assert_eq!(enclosing_project(&dir.join("update.key")), None);
         let err = keygen(&[
